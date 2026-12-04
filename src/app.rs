@@ -19,17 +19,19 @@ use crate::loader::{self, Entry, SortBy};
 use crate::orient::Orient;
 use crate::render::{self, Rect, Scene, Target, Tone, View};
 use crate::save::{self, SaveRequest, Saved};
-use crate::text::{self, Text};
+use crate::text::Text;
 use crate::timing::Timing;
 use crate::tone::Adjust;
 use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, Picker, Slider, Toggle, Values};
 
-/// refid: 11
+/// refid: 1
 const MEMORY_LIMIT: u64 = 1_000_000_000;
-/// refid: 65
+/// refid: 2
 const NEIGHBOUR_BUDGET: u64 = 256_000_000;
-/// refid: 12
+/// refid: 3
 const ZOOM_STEP: f64 = 1.259_921_049_894_873_2;
+/// refid: 4
+const WINDOW_SIZE: (u32, u32) = (800, 600);
 const HOT_CORNER: f64 = 48.0;
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 const NOTICE_TIME: Duration = Duration::from_secs(3);
@@ -44,7 +46,7 @@ pub enum Message {
     Saved { path: PathBuf, result: Result<Saved, String> },
 }
 
-/// refid: 13
+/// refid: 5
 #[derive(Clone)]
 pub struct Outbox {
     pub sender: Sender<Message>,
@@ -172,7 +174,7 @@ enum Content {
     Failed { name: String, reason: String },
 }
 
-/// refid: 14
+/// refid: 6
 struct Preload {
     job: Job,
     image: Option<Image>,
@@ -242,7 +244,6 @@ pub struct App {
     redraw_all: bool,
     redraw_overlays: bool,
     overlays_drawn: Rect,
-    fonts_warm: bool,
 }
 
 impl App {
@@ -283,7 +284,6 @@ impl App {
             redraw_all: true,
             redraw_overlays: false,
             overlays_drawn: Rect::default(),
-            fonts_warm: false,
         }
     }
 
@@ -296,7 +296,7 @@ impl App {
         Job { id, path: path.to_path_buf(), limit, cancel }
     }
 
-    /// refid: 15
+    /// refid: 7
     pub fn open(&mut self, path: &Path, approved: bool) {
         self.dialog = None;
         if let Some(kept) = self.kept.take_if(|kept| kept.path == path) {
@@ -370,7 +370,7 @@ impl App {
         self.settle = true;
     }
 
-    /// refid: 66
+    /// refid: 8
     fn settle(&mut self) {
         self.settle = false;
         if let Some(path) = self.current_path() {
@@ -405,7 +405,7 @@ impl App {
         graphics.window.set_title(&name.map_or("pixelview".to_string(), |name| format!("{name} - pixelview")));
     }
 
-    /// refid: 16
+    /// refid: 9
     fn place_image(&mut self) {
         let (window_w, window_h) = self.window_size();
         let Some(image) = self.image() else { return };
@@ -443,7 +443,7 @@ impl App {
         }
     }
 
-    /// refid: 17
+    /// refid: 10
     fn neighbour(&mut self, offset: isize) -> Option<PathBuf> {
         let current = self.current_path()?;
         let step = |position: usize, len: usize| (position as isize + offset).rem_euclid(len as isize) as usize;
@@ -634,6 +634,14 @@ impl App {
         }
         if let Some(graphics) = &self.graphics {
             graphics.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+            if !on {
+                let state = &self.config.window;
+                let size = PhysicalSize::new(state.width.unwrap_or(WINDOW_SIZE.0), state.height.unwrap_or(WINDOW_SIZE.1));
+                let _ = graphics.window.request_inner_size(size);
+                if let (Some(x), Some(y)) = (state.x, state.y) {
+                    graphics.window.set_outer_position(PhysicalPosition::new(x, y));
+                }
+            }
         }
         if !on {
             self.apply_window_level();
@@ -641,7 +649,7 @@ impl App {
         self.redraw_overlays = true;
     }
 
-    /// refid: 67
+    /// refid: 11
     fn apply_window_level(&self) {
         if let Some(graphics) = &self.graphics {
             graphics.window.set_window_level(window_level(&self.config.window));
@@ -1151,7 +1159,7 @@ impl App {
         }
     }
 
-    /// refid: 18
+    /// refid: 12
     fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut wake: Option<Instant> = None;
         let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |wake| wake.min(at)));
@@ -1311,21 +1319,19 @@ impl App {
         self.overlays_drawn = overlays;
         self.redraw_all = false;
         self.redraw_overlays = false;
+        let settled = !self.config.window.fullscreen
+            || graphics.window.current_monitor().is_none_or(|monitor| monitor.size() == PhysicalSize::new(width, height));
         let reported = match &self.content {
-            Content::Image(image) if self.report_image => {
+            Content::Image(image) if self.report_image && settled => {
                 let frame = &image.frames[image.current];
                 Some((frame.width, frame.height))
             }
             _ => None,
         };
-        self.report_image = false;
-        self.timing.drawn(reported);
+        self.report_image &= !settled;
+        self.timing.drawn(reported, (width, height), settled);
         if self.settle {
             self.settle();
-        }
-        if !self.fonts_warm {
-            self.fonts_warm = true;
-            std::thread::spawn(text::warm_up);
         }
     }
 
@@ -1358,14 +1364,19 @@ impl ApplicationHandler for App {
         let state = &self.config.window;
         let mut attributes = Window::default_attributes().with_title("pixelview");
         attributes = WindowAttributesExtX11::with_name(attributes, "pixelview", "pixelview");
-        if let (Some(width), Some(height)) = (state.width, state.height) {
-            attributes = attributes.with_inner_size(PhysicalSize::new(width, height));
-        }
-        if let (Some(x), Some(y)) = (state.x, state.y) {
-            attributes = attributes.with_position(PhysicalPosition::new(x, y));
-        }
         if state.fullscreen {
+            // refid: 13
+            if let Some(monitor) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next()) {
+                attributes = attributes.with_inner_size(monitor.size()).with_position(monitor.position());
+            }
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        } else {
+            if let (Some(width), Some(height)) = (state.width, state.height) {
+                attributes = attributes.with_inner_size(PhysicalSize::new(width, height));
+            }
+            if let (Some(x), Some(y)) = (state.x, state.y) {
+                attributes = attributes.with_position(PhysicalPosition::new(x, y));
+            }
         }
         attributes = attributes.with_window_level(window_level(state));
         let window = match event_loop.create_window(attributes) {

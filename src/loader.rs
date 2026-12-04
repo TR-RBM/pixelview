@@ -43,7 +43,7 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// refid: 19
+    /// refid: 17
     pub fn decoded_bytes(&self) -> u64 {
         u64::from(self.width) * u64::from(self.height) * 4
     }
@@ -61,7 +61,7 @@ fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
     }
 }
 
-/// refid: 20
+/// refid: 18
 pub fn probe(path: &Path) -> Result<Probe, String> {
     let reader = open(path)?;
     let format = reader.format().ok_or(NOT_SUPPORTED)?;
@@ -81,7 +81,7 @@ fn orient_of(decoder: &mut impl ImageDecoder) -> Orient {
         .unwrap_or_default()
 }
 
-/// refid: 21
+/// refid: 19
 fn compact(mut frame: Frame) -> Frame {
     if frame.channels != 4 || frame.data.chunks_exact(4).any(|pixel| pixel[3] != 255) {
         return frame;
@@ -118,7 +118,7 @@ fn read_still(decoder: impl ImageDecoder) -> Result<Frame, String> {
     Ok(compact(frame))
 }
 
-/// refid: 22
+/// refid: 20
 fn frame_delay(delay: image::Delay) -> u32 {
     let (numerator, denominator) = delay.numer_denom_ms();
     let milliseconds = if denominator == 0 { 0 } else { numerator / denominator };
@@ -143,7 +143,7 @@ fn read_frames<'a>(
     Ok(())
 }
 
-/// refid: 23
+/// refid: 21
 pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Result<(), String> {
     let reader = open(path)?;
     match reader.format() {
@@ -218,7 +218,7 @@ fn digits_end(text: &[char], start: usize) -> usize {
     end
 }
 
-/// refid: 24
+/// refid: 22
 pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     let a: Vec<char> = left.chars().flat_map(char::to_lowercase).collect();
     let b: Vec<char> = right.chars().flat_map(char::to_lowercase).collect();
@@ -244,7 +244,7 @@ pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     (a.len() - i).cmp(&(b.len() - j)).then_with(|| left.cmp(right))
 }
 
-/// refid: 25
+/// refid: 23
 pub fn list_folder(folder: &Path) -> Vec<Entry> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();

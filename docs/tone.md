@@ -1,10 +1,10 @@
-## refid: 9
+## refid: 56
 
 ```text
 /// Brightness and contrast as the sliders show them (-100 to 100), and the Invert effect.
 ```
 
-## refid: 10
+## refid: 57
 
 ```text
 /// Maps one colour value from 0.0 to 1.0. The curve is the one of GIMP's operation

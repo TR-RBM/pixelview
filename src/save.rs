@@ -5,9 +5,9 @@ use crate::tone::Adjust;
 
 pub struct SaveRequest<'a> {
     pub path: &'a Path,
-    /// refid: 7
+    /// refid: 44
     pub file_orient: Orient,
-    /// refid: 8
+    /// refid: 45
     pub view_orient: Orient,
     pub adjust: Adjust,
 }

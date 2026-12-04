@@ -8,7 +8,7 @@ use crate::render::{Rect, Target, blend_linear};
 static REGULAR: &[u8] = include_bytes!("../assets/fonts/mononoki-Regular.ttf");
 static BOLD: &[u8] = include_bytes!("../assets/fonts/mononoki-Bold.ttf");
 
-/// refid: 42
+/// refid: 46
 const ADVANCE_UNITS: f32 = 575.0;
 const UNITS_PER_EM: f32 = 1024.0;
 
@@ -25,11 +25,6 @@ fn fonts() -> &'static Fonts {
     })
 }
 
-/// refid: 43
-pub fn warm_up() {
-    fonts();
-}
-
 struct Glyph {
     width: usize,
     height: usize,
@@ -38,7 +33,7 @@ struct Glyph {
     coverage: Vec<u8>,
 }
 
-/// refid: 44
+/// refid: 47
 #[derive(Default)]
 pub struct Text {
     glyphs: HashMap<(char, u32, bool), Glyph>,
@@ -48,7 +43,7 @@ pub fn width(text: &str, advance: i32) -> i32 {
     text.chars().count() as i32 * advance
 }
 
-/// refid: 45
+/// refid: 48
 pub fn cap_height(advance: i32) -> i32 {
     (advance as f32 * 700.0 / ADVANCE_UNITS).round() as i32
 }
@@ -70,7 +65,7 @@ impl Text {
         })
     }
 
-    /// refid: 46
+    /// refid: 49
     pub fn draw(&mut self, target: &mut Target, clip: Rect, x: i32, baseline: i32, text: &str, advance: i32, bold: bool, colour: u32) {
         let clip = clip.intersect(target.bounds());
         let mut pen = x;
@@ -98,7 +93,7 @@ impl Text {
         }
     }
 
-    /// refid: 47
+    /// refid: 50
     pub fn draw_centred(&mut self, target: &mut Target, clip: Rect, rect: Rect, text: &str, advance: i32, bold: bool, colour: u32) {
         let x = rect.x0 + (rect.width() - width(text, advance)) / 2;
         let baseline = rect.y0 + (rect.height() + cap_height(advance)) / 2;
@@ -106,7 +101,7 @@ impl Text {
     }
 }
 
-/// refid: 48
+/// refid: 51
 pub fn keep_end(text: &str, columns: usize) -> String {
     let count = text.chars().count();
     if count <= columns {

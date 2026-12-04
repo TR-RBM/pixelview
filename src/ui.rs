@@ -102,12 +102,12 @@ impl Hit {
     }
 }
 
-/// refid: 53
+/// refid: 58
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Picker {
     pub values: [u64; 4],
     pub focus: Option<usize>,
-    /// refid: 54
+    /// refid: 59
     pub fresh: bool,
 }
 
@@ -178,7 +178,7 @@ fn interval_ratio() -> f64 {
     INTERVAL_SLIDER_MAX_MS as f64 / INTERVAL_SLIDER_MIN_MS as f64
 }
 
-/// refid: 55
+/// refid: 60
 pub fn interval_to_position(interval_ms: u64) -> f64 {
     let clamped = interval_ms.clamp(INTERVAL_SLIDER_MIN_MS, INTERVAL_SLIDER_MAX_MS);
     (clamped as f64 / INTERVAL_SLIDER_MIN_MS as f64).ln() / interval_ratio().ln()
@@ -198,7 +198,7 @@ pub fn position_to_adjust(position: f64) -> i32 {
     (position.clamp(0.0, 1.0) * 200.0).round() as i32 - 100
 }
 
-/// refid: 56
+/// refid: 61
 pub struct Values {
     pub always_on_top: bool,
     pub slideshow: bool,
@@ -396,7 +396,7 @@ impl Layout {
         Layout { panel, scale, widgets: b.widgets, labels: b.labels }
     }
 
-    /// refid: 57
+    /// refid: 62
     pub fn hover_area(&self) -> Rect {
         Rect { x0: self.panel.x0 - EDGE_GRIP * self.scale, y0: 0, x1: self.panel.x1 + MARGIN * self.scale, y1: self.panel.y1 }
     }
@@ -415,14 +415,14 @@ impl Layout {
         self.panel.contains(x, y).then_some(Hit::Panel)
     }
 
-    /// refid: 58
+    /// refid: 63
     pub fn slider_position(&self, slider: Slider, x: f64) -> Option<f64> {
         let widget = self.widgets.iter().find(|widget| widget.hit == Hit::Slider(slider))?;
         let (from, to) = knob_range(widget.rect, self.scale);
         Some(((x - f64::from(from)) / f64::from(to - from)).clamp(0.0, 1.0))
     }
 
-    /// refid: 59
+    /// refid: 64
     pub fn width_for_edge(&self, x: f64, window_width: u32) -> u32 {
         let width = (f64::from(self.panel.x1) - x) / f64::from(self.scale);
         let (least, most) = panel_width_limits(window_width, self.scale);
@@ -589,7 +589,7 @@ pub fn blit(target: &mut Target, clip: Rect, x: i32, y: i32, pixels: &IconPixels
     }
 }
 
-/// refid: 60
+/// refid: 65
 fn disc(target: &mut Target, clip: Rect, centre_x: i32, centre_y: i32, radius: i32, colour: u32) {
     let clip = clip.intersect(target.bounds());
     let area = Rect { x0: centre_x - radius, y0: centre_y - radius, x1: centre_x + radius, y1: centre_y + radius }.intersect(clip);
@@ -612,7 +612,7 @@ fn disc(target: &mut Target, clip: Rect, centre_x: i32, centre_y: i32, radius: i
     }
 }
 
-/// refid: 61
+/// refid: 66
 fn text_box(target: &mut Target, clip: Rect, text: &mut Text, centre_x: i32, centre_y: i32, lines: &[(&str, bool, u32)], scale: i32) -> Rect {
     let advance = NORMAL * scale;
     let line_height = 18 * scale;
@@ -633,7 +633,7 @@ fn columns_for(window_width: u32, scale: i32) -> usize {
     ((window_width as i32 - 64 * scale) / (NORMAL * scale)).max(8) as usize
 }
 
-/// refid: 62
+/// refid: 67
 pub fn draw_message(target: &mut Target, clip: Rect, text: &mut Text, name: &str, reason: &str, scale: i32) -> Rect {
     let columns = columns_for(target.width as u32, scale);
     let name = text::keep_end(name, columns);
@@ -642,7 +642,7 @@ pub fn draw_message(target: &mut Target, clip: Rect, text: &mut Text, name: &str
     text_box(target, clip, text, x, y, &[(&name, true, TEXT), (&reason, false, TEXT)], scale)
 }
 
-/// refid: 63
+/// refid: 68
 pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &str, scale: i32) -> Rect {
     let notice: String = notice.chars().take(columns_for(target.width as u32, scale)).collect();
     let (x, y) = (target.width as i32 / 2, target.height as i32 - 40 * scale);
@@ -668,7 +668,7 @@ pub fn tooltip_rect(tip: &str, pointer_x: i32, pointer_y: i32, window_width: i32
     Rect::new(x, pointer_y + 20 * scale, width, height)
 }
 
-/// refid: 64
+/// refid: 69
 pub struct Dialog {
     pub path: String,
     pub width: u32,

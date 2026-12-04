@@ -1,52 +1,10 @@
-## refid: 11
+## refid: 1
 
 ```text
 /// One gigabyte as the SI defines it.
 ```
 
-## refid: 12
-
-```text
-/// Three steps double the size.
-```
-
-## refid: 13
-
-```text
-/// Carries messages from worker threads to the event loop and wakes it.
-```
-
-## refid: 14
-
-```text
-/// An image that is decoded ahead of its turn in the slideshow.
-```
-
-## refid: 15
-
-```text
-/// Starts decoding `path`. The image shown now stays until the first frame arrives.
-```
-
-## refid: 16
-
-```text
-/// Fits the image to the window, or keeps the zoom level if the user has zoomed.
-```
-
-## refid: 17
-
-```text
-/// The image `offset` places after the current one, in slideshow order while a slideshow runs.
-```
-
-## refid: 18
-
-```text
-/// Does what is due at `now` and returns when to wake up next.
-```
-
-## refid: 65
+## refid: 2
 
 ```text
 /// The most memory the images beside the shown one may hold: the image shown before and the one
@@ -54,17 +12,72 @@
 /// two neighbours of a 12 megapixel photo fit; images above it are decoded when they are opened.
 ```
 
-## refid: 66
+## refid: 3
+
+```text
+/// Three steps double the size.
+```
+
+## refid: 4
+
+```text
+/// The size of the window in window mode while none is stored: the default size of winit.
+```
+
+## refid: 5
+
+```text
+/// Carries messages from worker threads to the event loop and wakes it.
+```
+
+## refid: 6
+
+```text
+/// An image that is decoded ahead of its turn in the slideshow.
+```
+
+## refid: 7
+
+```text
+/// Starts decoding `path`. The image shown now stays until the first frame arrives.
+```
+
+## refid: 8
 
 ```text
 /// The work that waits until the image is drawn: listing the folder and loading the next image.
 ```
 
-## refid: 67
+## refid: 9
+
+```text
+/// Fits the image to the window, or keeps the zoom level if the user has zoomed.
+```
+
+## refid: 10
+
+```text
+/// The image `offset` places after the current one, in slideshow order while a slideshow runs.
+```
+
+## refid: 11
 
 ```text
 /// Asks to stay above the other windows only in window mode: some window managers (awesome)
     /// take a window out of fullscreen mode when it asks for that, and a fullscreen window covers
     /// the other windows anyway.
+```
+
+## refid: 12
+
+```text
+/// Does what is due at `now` and returns when to wake up next.
+```
+
+## refid: 13
+
+```text
+// The window starts with the size of the monitor, so that the first frame is drawn
+            // once and at its final size, before the window manager has made the window fullscreen.
 ```
 

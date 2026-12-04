@@ -10,7 +10,7 @@ unsafe extern "C" {
 
 const CLOCK_MONOTONIC: i32 = 1;
 
-/// refid: 49
+/// refid: 52
 pub fn now_ns() -> u64 {
     let mut time = Timespec { seconds: 0, nanoseconds: 0 };
     unsafe { clock_gettime(CLOCK_MONOTONIC, &mut time) };
@@ -23,7 +23,7 @@ pub fn peak_rss_kb() -> Option<u64> {
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// refid: 50
+/// refid: 53
 pub struct Timing {
     enabled: bool,
     input: Option<(&'static str, u64)>,
@@ -35,7 +35,7 @@ impl Timing {
         Timing { enabled, input: None, first_window: true }
     }
 
-    /// refid: 51
+    /// refid: 54
     pub fn input(&mut self, name: &'static str) {
         if self.enabled && self.input.is_none() {
             self.input = Some((name, now_ns()));
@@ -46,19 +46,20 @@ impl Timing {
         self.input = None;
     }
 
-    /// refid: 52
-    pub fn drawn(&mut self, new_image: Option<(u32, u32)>) {
+    /// refid: 55
+    pub fn drawn(&mut self, new_image: Option<(u32, u32)>, window: (u32, u32), settled: bool) {
         if !self.enabled {
             return;
         }
         let now = now_ns();
         let rss = peak_rss_kb().unwrap_or(0);
-        if self.first_window {
+        let (window_width, window_height) = window;
+        if self.first_window && settled {
             self.first_window = false;
-            eprintln!("timing window t_ns={now} peak_rss_kb={rss}");
+            eprintln!("timing window t_ns={now} peak_rss_kb={rss} window={window_width}x{window_height}");
         }
         if let Some((width, height)) = new_image {
-            eprintln!("timing image t_ns={now} width={width} height={height} peak_rss_kb={rss}");
+            eprintln!("timing image t_ns={now} width={width} height={height} peak_rss_kb={rss} window={window_width}x{window_height}");
         }
         if let Some((name, since)) = self.input.take() {
             eprintln!("timing input name={name} redraw_us={} t_ns={now}", (now - since) / 1000);

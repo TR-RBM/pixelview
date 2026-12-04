@@ -28,6 +28,9 @@ Options:
   --version  Show the version";
 
 fn main() {
+    // refid: 24
+    unsafe { std::env::set_var("XCOMPOSEFILE", "/dev/null") };
+
     let mut timing = false;
     let mut file: Option<PathBuf> = None;
     for argument in std::env::args_os().skip(1) {
