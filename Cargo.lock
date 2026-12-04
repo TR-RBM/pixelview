@@ -1596,6 +1596,7 @@ dependencies = [
  "softbuffer",
  "toml",
  "winit",
+ "x11rb",
 ]
 
 [[package]]

@@ -42,6 +42,12 @@ impl Timing {
         }
     }
 
+    pub fn gate(&self, waited: std::time::Duration, reached: bool) {
+        if self.enabled {
+            eprintln!("timing gate waited_us={} reached={reached}", waited.as_micros());
+        }
+    }
+
     pub fn forget_input(&mut self) {
         self.input = None;
     }
@@ -54,6 +60,7 @@ impl Timing {
         let now = now_ns();
         let rss = peak_rss_kb().unwrap_or(0);
         let (window_width, window_height) = window;
+        eprintln!("timing frame t_ns={now} window={window_width}x{window_height}");
         if self.first_window && settled {
             self.first_window = false;
             eprintln!("timing window t_ns={now} peak_rss_kb={rss} window={window_width}x{window_height}");

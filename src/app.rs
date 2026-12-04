@@ -19,6 +19,7 @@ use crate::loader::{self, Entry, SortBy};
 use crate::orient::Orient;
 use crate::render::{self, Rect, Scene, Target, Tone, View};
 use crate::save::{self, SaveRequest, Saved};
+use crate::startup::Gate;
 use crate::text::Text;
 use crate::timing::Timing;
 use crate::tone::Adjust;
@@ -211,6 +212,7 @@ pub struct App {
     outbox: Outbox,
     inbox: Receiver<Message>,
     graphics: Option<Graphics>,
+    gate: Option<Gate>,
     text: Text,
     timing: Timing,
 
@@ -254,6 +256,7 @@ impl App {
             outbox,
             inbox,
             graphics: None,
+            gate: None,
             text: Text::default(),
             timing: Timing::new(timing),
             content: Content::Empty,
@@ -629,6 +632,7 @@ impl App {
 
     fn set_fullscreen(&mut self, on: bool) {
         self.config.window.fullscreen = on;
+        self.gate = None;
         if on {
             self.apply_window_level();
         }
@@ -1228,6 +1232,14 @@ impl App {
     fn redraw(&mut self) {
         let Some(graphics) = &mut self.graphics else { return };
         let (width, height) = graphics.size;
+        if let Some(gate) = &self.gate {
+            let fills = graphics.window.current_monitor().is_none_or(|monitor| monitor.size() == PhysicalSize::new(width, height));
+            if !(gate.reached() && fills) && !gate.expired() {
+                return;
+            }
+            self.timing.gate(gate.waited(), gate.reached());
+            self.gate = None;
+        }
         let (Some(surface_w), Some(surface_h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else { return };
         if graphics.surface.resize(surface_w, surface_h).is_err() {
             return;
@@ -1386,6 +1398,14 @@ impl ApplicationHandler for App {
                 return event_loop.exit();
             }
         };
+        if state.fullscreen {
+            let waker = self.outbox.waker.clone();
+            self.gate = Gate::new(&window, move || {
+                if let Some(waker) = waker.get() {
+                    let _ = waker.send_event(());
+                }
+            });
+        }
         let surface = softbuffer::Context::new(window.clone()).and_then(|context| softbuffer::Surface::new(&context, window.clone()));
         let surface = match surface {
             Ok(surface) => surface,
@@ -1457,11 +1477,14 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.receive();
-        let wake = self.tick(Instant::now());
+        let mut wake = self.tick(Instant::now());
         if self.redraw_all || self.redraw_overlays {
             self.redraw();
         } else {
             self.timing.forget_input();
+        }
+        if let Some(gate) = &self.gate {
+            wake = Some(wake.map_or(gate.deadline(), |at| at.min(gate.deadline())));
         }
         event_loop.set_control_flow(match wake {
             Some(at) => ControlFlow::WaitUntil(at),

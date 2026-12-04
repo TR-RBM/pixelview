@@ -8,6 +8,7 @@ description = "A native image viewer for Linux that draws on the CPU"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico", "avif", "avif-native"] }
 winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "rwh_06"] }
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+x11rb = { version = "0.13.2", default-features = false }
 fontdue = "0.9.5"
 toml = "1.2"
 serde = { version = "1", features = ["derive"] }

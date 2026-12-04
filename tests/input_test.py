@@ -446,6 +446,9 @@ def state_part(session):
     viewer.wait_event("image", timeout=20.0)
     time.sleep(0.4)
     session.expect("_NET_WM_STATE_FULLSCREEN" in viewer.window_states(), "without a stored state the window is not fullscreen")
+    sizes = {fields["window"] for kind, fields in viewer.events if kind == "frame"}
+    screen = "{}x{}".format(viewer.width, viewer.height)
+    session.expect(sizes == {screen}, "frames were drawn at {} before the window was fullscreen at {}".format(sorted(sizes - {screen}), screen))
     viewer.key("key F11 (state)", "F11")
     time.sleep(0.6)
     geometry = viewer.sync_geometry()
@@ -475,7 +478,9 @@ def state_part(session):
     states = viewer.window_states()
     session.expect("_NET_WM_STATE_FULLSCREEN" not in states, "the stored window mode was not used")
     session.expect("_NET_WM_STATE_ABOVE" in states, "the stored Always on Top was not used")
-    session.expect(again == geometry, "the window is at {}, stored was {}".format(again, geometry))
+    # The window manager may give the window a border in one session and none in the other.
+    near = all(abs(now - before) <= 2 for now, before in zip(again, geometry))
+    session.expect(near, "the window is at {}, stored was {}".format(again, geometry))
     shot = session.shot("state-restored")
     inside = shot.getpixel((again[0] + again[2] // 2, again[1] + again[3] // 2))
     session.expect(inside == (128, 128, 128), "the stored background was not used: {}".format(inside))

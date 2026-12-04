@@ -9,6 +9,7 @@ mod loader;
 mod orient;
 mod render;
 mod save;
+mod startup;
 mod save_avif;
 mod save_exif;
 mod save_gif;

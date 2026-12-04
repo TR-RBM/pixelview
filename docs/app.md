@@ -77,7 +77,7 @@
 ## refid: 13
 
 ```text
-// The window starts with the size of the monitor, so that the first frame is drawn
-            // once and at its final size, before the window manager has made the window fullscreen.
+// The window starts with the size of the monitor, so that the buffer of the first
+            // frame is allocated once and at its final size.
 ```
 
