@@ -1,6 +1,10 @@
 """Measures the startup time and the peak memory use of pixelview.
 
-Usage: python3 tests/measure.py BINARY DISPLAY [--runs N] [--out FILE.tsv] [NAME_PART ...]
+Usage: python3 tests/measure.py BINARY DISPLAY [--runs N] [--out FILE.tsv] [--folder] [NAME_PART ...]
+
+Each image is opened through a link in a folder of its own, so that the viewer finds no other
+image to load ahead and the memory is that of the one image. With --folder the image is opened
+where it lies, among its neighbours.
 
 The time runs from just before the process is started (CLOCK_MONOTONIC, read in this script) to
 the moment the viewer has given the finished frame to the display server, which it reports with
@@ -12,6 +16,7 @@ script after the viewer has been idle for a while.
 
 import argparse
 import csv
+import os
 import statistics
 import sys
 import tempfile
@@ -35,8 +40,12 @@ def peak_rss_kb(pid):
     return None
 
 
-def run_once(binary, display, path, work):
+def run_once(binary, display, path, work, alone):
     config = tempfile.mkdtemp(dir=work)
+    if path and alone:
+        link = Path(tempfile.mkdtemp(dir=work)) / path.name
+        os.symlink(path, link)
+        path = link
     arguments = [str(path)] if path else []
     viewer = drive.Viewer(binary, arguments, display, config)
     try:
@@ -50,8 +59,8 @@ def run_once(binary, display, path, work):
         viewer.close()
 
 
-def measure(binary, display, path, runs, work):
-    results = [run_once(binary, display, path, work) for _ in range(runs)]
+def measure(binary, display, path, runs, work, alone):
+    results = [run_once(binary, display, path, work, alone) for _ in range(runs)]
     results = [result for result in results if result]
     if not results:
         return None
@@ -86,6 +95,7 @@ def main():
     parser.add_argument("parts", nargs="*")
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--out")
+    parser.add_argument("--folder", action="store_true", help="open each image among its neighbours")
     options = parser.parse_args()
     lines = [["image", "size", "file_bytes", "median_ms", "min_ms", "max_ms", "peak_rss_drawn_kb", "peak_rss_idle_kb", "runs"]]
     with tempfile.TemporaryDirectory() as work:
@@ -93,7 +103,7 @@ def main():
             if path and not path.is_file():
                 print("missing", name, file=sys.stderr)
                 continue
-            result = measure(options.binary, options.display, path, options.runs, work)
+            result = measure(options.binary, options.display, path, options.runs, work, not options.folder)
             if result is None:
                 print("no result", name, file=sys.stderr)
                 continue
