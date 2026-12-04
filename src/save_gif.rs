@@ -16,8 +16,7 @@ fn skip_blocks(data: &[u8], mut at: usize) -> Option<usize> {
     }
 }
 
-/// The raw loop count of the Netscape extension (0 = endless), or None for a file without it. The image crate
-/// reports both as endless, and a file without the extension must stay without it.
+/// refid: 121
 pub fn loop_count(data: &[u8]) -> Option<u16> {
     let mut at = 13 + color_table(*data.get(10)?);
     loop {

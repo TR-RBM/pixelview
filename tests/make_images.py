@@ -642,16 +642,17 @@ def make_avif(m: Manifest) -> None:
     m.add(made, "avif-exif-6.avif", "AVIF", stored.size,
           f"{MARKS}; {w} x {h} after the tag is applied; Exif item with orientation 6, and the same turn "
           "as irot 3, as avifenc writes it", orientation=6)
-    stored = stored_for_exif(shown, 8)
+    stored = stored_for_container(shown, 1, None)
     turned = m.scratch(".png")
     stored.save(turned)
     payload = m.scratch(".exif")
-    payload.write_bytes(exif_tiff(8, "<"))
+    payload.write_bytes(exif_tiff(1, "<"))
     made = m.scratch(".avif")
-    avifenc(made, [turned], ["-q", "70", "-y", "420", "--exif", str(payload), "--irot", "0"])
-    m.add(made, "avif-exif-8-irot-0.avif", "AVIF", stored.size,
-          f"{MARKS}; {w} x {h} after the EXIF tag is applied; Exif item with orientation 8 and irot 0, "
-          "so a reader that takes irot first shows it turned", orientation=8)
+    avifenc(made, [turned], ["-q", "70", "-y", "420", "--exif", str(payload), "--irot", "1"])
+    m.add(made, "avif-exif-1-irot-1.avif", "AVIF", stored.size,
+          f"{MARKS}; {w} x {h} after irot 1 is applied; Exif item with orientation 1 and irot 1, as avifenc "
+          "writes a turned JPEG, so a reader that takes the EXIF tag first shows it turned",
+          orientation=container_orientation(1, None))
 
     sources = []
     for frame in frames(w, h, count):
@@ -1003,8 +1004,8 @@ def avif_view(path: Path, work: Path) -> View:
     """Read an AVIF file: frames, delays and irot/imir with Pillow, the Exif item with ImageMagick,
     the picture with avifdec.
 
-    avifdec turns the picture by irot and imir. The manifest takes the EXIF tag first, so where the
-    file has both and irot is 0, the EXIF tag is applied here to what avifdec wrote.
+    avifdec turns the picture by irot and imir, and Pillow reports them as the orientation. The
+    manifest takes them first too, so the Exif item is not read here.
     """
     with Image.open(path) as im:
         sizes = [im.size] * getattr(im, "n_frames", 1)
@@ -1014,14 +1015,11 @@ def avif_view(path: Path, work: Path) -> View:
             im.seek(index)
             im.load()
             delays.append(round(im.info.get("duration", 0)))
-    tag = run(["magick", "identify", "-quiet", "-format", "%[EXIF:Orientation]", f"{path}[0]"]).strip()
-    orientation = int(tag) if tag else container
+    orientation = container
     decoded = work / "decoded.png"
     run(["avifdec", "-j", "1", str(path), str(decoded)])
     with Image.open(decoded) as im:
         pixels = np.asarray(im.convert("RGB"))
-    if orientation != container and container == 1:
-        pixels = exif_apply(pixels, orientation)
     h, w = pixels.shape[:2]
     colours = [nearest_pure(pixels[y, x]) for x, y in corner_points(w, h)]
     return View(sizes, delays, orientation, (w, h), colours)
@@ -1079,11 +1077,16 @@ def check_row(row: Row, work: Path) -> list[str]:
     return problems
 
 
+# The images in this folder are written and listed by tests/save_images.py.
+OTHER_GENERATOR = "save/"
+
+
 def check() -> int:
     """Read every listed file with a second reader; return the number of files with differences."""
     rows = read_manifest()
     listed = {row.path for row in rows} | {"manifest.tsv", "folder-orders.tsv"}
     on_disk = {p.relative_to(OUT).as_posix() for p in OUT.rglob("*") if p.is_file()}
+    on_disk = {path for path in on_disk if not path.startswith(OTHER_GENERATOR)}
     bad = 0
     for extra in sorted(on_disk - listed):
         print(f"{extra}: not in the manifest")

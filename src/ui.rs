@@ -102,12 +102,12 @@ impl Hit {
     }
 }
 
-/// refid: 58
+/// refid: 167
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Picker {
     pub values: [u64; 4],
     pub focus: Option<usize>,
-    /// refid: 59
+    /// refid: 168
     pub fresh: bool,
 }
 
@@ -178,7 +178,7 @@ fn interval_ratio() -> f64 {
     INTERVAL_SLIDER_MAX_MS as f64 / INTERVAL_SLIDER_MIN_MS as f64
 }
 
-/// refid: 60
+/// refid: 169
 pub fn interval_to_position(interval_ms: u64) -> f64 {
     let clamped = interval_ms.clamp(INTERVAL_SLIDER_MIN_MS, INTERVAL_SLIDER_MAX_MS);
     (clamped as f64 / INTERVAL_SLIDER_MIN_MS as f64).ln() / interval_ratio().ln()
@@ -198,7 +198,7 @@ pub fn position_to_adjust(position: f64) -> i32 {
     (position.clamp(0.0, 1.0) * 200.0).round() as i32 - 100
 }
 
-/// refid: 61
+/// refid: 170
 pub struct Values {
     pub always_on_top: bool,
     pub slideshow: bool,
@@ -396,7 +396,7 @@ impl Layout {
         Layout { panel, scale, widgets: b.widgets, labels: b.labels }
     }
 
-    /// refid: 62
+    /// refid: 171
     pub fn hover_area(&self) -> Rect {
         Rect { x0: self.panel.x0 - EDGE_GRIP * self.scale, y0: 0, x1: self.panel.x1 + MARGIN * self.scale, y1: self.panel.y1 }
     }
@@ -415,14 +415,14 @@ impl Layout {
         self.panel.contains(x, y).then_some(Hit::Panel)
     }
 
-    /// refid: 63
+    /// refid: 172
     pub fn slider_position(&self, slider: Slider, x: f64) -> Option<f64> {
         let widget = self.widgets.iter().find(|widget| widget.hit == Hit::Slider(slider))?;
         let (from, to) = knob_range(widget.rect, self.scale);
         Some(((x - f64::from(from)) / f64::from(to - from)).clamp(0.0, 1.0))
     }
 
-    /// refid: 64
+    /// refid: 173
     pub fn width_for_edge(&self, x: f64, window_width: u32) -> u32 {
         let width = (f64::from(self.panel.x1) - x) / f64::from(self.scale);
         let (least, most) = panel_width_limits(window_width, self.scale);
@@ -589,7 +589,7 @@ pub fn blit(target: &mut Target, clip: Rect, x: i32, y: i32, pixels: &IconPixels
     }
 }
 
-/// refid: 65
+/// refid: 174
 fn disc(target: &mut Target, clip: Rect, centre_x: i32, centre_y: i32, radius: i32, colour: u32) {
     let clip = clip.intersect(target.bounds());
     let area = Rect { x0: centre_x - radius, y0: centre_y - radius, x1: centre_x + radius, y1: centre_y + radius }.intersect(clip);
@@ -612,7 +612,7 @@ fn disc(target: &mut Target, clip: Rect, centre_x: i32, centre_y: i32, radius: i
     }
 }
 
-/// refid: 66
+/// refid: 175
 fn text_box(target: &mut Target, clip: Rect, text: &mut Text, centre_x: i32, centre_y: i32, lines: &[(&str, bool, u32)], scale: i32) -> Rect {
     let advance = NORMAL * scale;
     let line_height = 18 * scale;
@@ -633,7 +633,7 @@ fn columns_for(window_width: u32, scale: i32) -> usize {
     ((window_width as i32 - 64 * scale) / (NORMAL * scale)).max(8) as usize
 }
 
-/// refid: 67
+/// refid: 176
 pub fn draw_message(target: &mut Target, clip: Rect, text: &mut Text, name: &str, reason: &str, scale: i32) -> Rect {
     let columns = columns_for(target.width as u32, scale);
     let name = text::keep_end(name, columns);
@@ -642,7 +642,7 @@ pub fn draw_message(target: &mut Target, clip: Rect, text: &mut Text, name: &str
     text_box(target, clip, text, x, y, &[(&name, true, TEXT), (&reason, false, TEXT)], scale)
 }
 
-/// refid: 68
+/// refid: 177
 pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &str, scale: i32) -> Rect {
     let notice: String = notice.chars().take(columns_for(target.width as u32, scale)).collect();
     let (x, y) = (target.width as i32 / 2, target.height as i32 - 40 * scale);
@@ -668,7 +668,7 @@ pub fn tooltip_rect(tip: &str, pointer_x: i32, pointer_y: i32, window_width: i32
     Rect::new(x, pointer_y + 20 * scale, width, height)
 }
 
-/// refid: 69
+/// refid: 178
 pub struct Dialog {
     pub path: String,
     pub width: u32,
@@ -684,16 +684,43 @@ pub struct DialogLayout {
     pub rect: Rect,
     open: Rect,
     cancel: Rect,
+    path: Vec<String>,
     scale: i32,
 }
 
+const DIALOG_WIDTH: i32 = 520;
+const DIALOG_HEIGHT: i32 = 164;
+const DIALOG_PAD: i32 = 16;
+const DIALOG_NAMES: i32 = 12;
+const DIALOG_LINE: i32 = 20;
+
+/// refid: 179
+pub fn wrap_path(path: &str, columns: usize) -> Vec<String> {
+    let mut rest: Vec<char> = path.chars().collect();
+    let mut lines = Vec::new();
+    while rest.len() > columns {
+        let cut = rest[..columns].iter().rposition(|character| *character == '/').filter(|at| *at > 0).map_or(columns, |at| at + 1);
+        lines.push(rest.drain(..cut).collect());
+    }
+    lines.push(rest.into_iter().collect());
+    lines
+}
+
 impl DialogLayout {
-    pub fn new(window_width: u32, window_height: u32, scale: i32) -> DialogLayout {
-        let width = (520 * scale).min(window_width as i32 - 16 * scale).max(200 * scale);
-        let height = 164 * scale;
+    pub fn new(dialog: &Dialog, window_width: u32, window_height: u32, scale: i32) -> DialogLayout {
+        let width = (DIALOG_WIDTH * scale).min(window_width as i32 - 16 * scale).max(200 * scale);
+        let columns = ((width / scale - 2 * DIALOG_PAD) / NORMAL - DIALOG_NAMES).max(4) as usize;
+        let mut path = wrap_path(&dialog.path, columns);
+        let most = ((window_height as i32 / scale - 16 - DIALOG_HEIGHT) / DIALOG_LINE + 1).max(1) as usize;
+        if path.len() > most {
+            path.drain(..path.len() - most);
+            let kept: String = path[0].chars().skip(1).collect();
+            path[0] = format!("\u{2026}{kept}");
+        }
+        let height = (DIALOG_HEIGHT + (path.len() as i32 - 1) * DIALOG_LINE) * scale;
         let rect = Rect::new((window_width as i32 - width) / 2, (window_height as i32 - height) / 2, width, height);
         let button = |right: i32| Rect::new(rect.x1 - right * scale, rect.y1 - 36 * scale, 72 * scale, 24 * scale);
-        DialogLayout { rect, open: button(168), cancel: button(88), scale }
+        DialogLayout { rect, open: button(168), cancel: button(88), path, scale }
     }
 
     pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
@@ -712,20 +739,24 @@ impl DialogLayout {
         fill(target, rect.intersect(clip), PANEL);
         outline(target, clip, rect, LINE, s);
         let advance = NORMAL * s;
-        let left = rect.x0 + 16 * s;
-        let value_x = left + 12 * advance;
-        let columns = ((rect.x1 - 16 * s - value_x) / advance).max(4) as usize;
+        let left = rect.x0 + DIALOG_PAD * s;
+        let value_x = left + DIALOG_NAMES * advance;
         text.draw(target, clip, left, rect.y0 + 26 * s, "Large Image", advance, true, TEXT);
         let rows = [
-            ("File", text::keep_end(&dialog.path, columns)),
             ("Dimensions", format!("{} \u{d7} {} px", dialog.width, dialog.height)),
             ("Memory", format_bytes(dialog.bytes)),
             ("Warning", "File may be manipulated".to_string()),
         ];
-        for (index, (name, value)) in rows.iter().enumerate() {
-            let baseline = rect.y0 + (52 + index as i32 * 20) * s;
+        let mut baseline = rect.y0 + 52 * s;
+        text.draw(target, clip, left, baseline, "File", advance, false, TEXT_DIM);
+        for line in &self.path {
+            text.draw(target, clip, value_x, baseline, line, advance, false, TEXT);
+            baseline += DIALOG_LINE * s;
+        }
+        for (name, value) in &rows {
             text.draw(target, clip, left, baseline, name, advance, false, TEXT_DIM);
             text.draw(target, clip, value_x, baseline, value, advance, false, TEXT);
+            baseline += DIALOG_LINE * s;
         }
         for (button, caption, hit) in [(self.open, "Open", Hit::DialogOpen), (self.cancel, "Cancel", Hit::DialogCancel)] {
             let hovered = hover == Some(hit);
@@ -875,7 +906,8 @@ mod tests {
 
     #[test]
     fn dialog_buttons() {
-        let layout = DialogLayout::new(1280, 720, 1);
+        let dialog = Dialog { path: "/pictures/large.png".into(), width: 20000, height: 16000, bytes: 1_280_000_000 };
+        let layout = DialogLayout::new(&dialog, 1280, 720, 1);
         let centre = |rect: Rect| (f64::from(rect.x0 + rect.x1) / 2.0, f64::from(rect.y0 + rect.y1) / 2.0);
         let (x, y) = centre(layout.open);
         assert_eq!(layout.hit(x, y), Some(Hit::DialogOpen));
@@ -883,5 +915,20 @@ mod tests {
         assert_eq!(layout.hit(x, y), Some(Hit::DialogCancel));
         assert_eq!(layout.hit(1.0, 1.0), None);
         assert_eq!(format_bytes(1_280_000_000), "1.28 GB");
+    }
+
+    #[test]
+    fn long_paths_wrap_after_a_slash_and_keep_every_character() {
+        let path = "/home/user/pictures/holiday 2024/a very long folder name/image.png";
+        let lines = wrap_path(path, 24);
+        assert!(lines.iter().all(|line| line.chars().count() <= 24), "{lines:?}");
+        assert_eq!(lines.concat(), path);
+        assert_eq!(lines[0], "/home/user/pictures/");
+        assert_eq!(wrap_path("abcdefgh", 3), ["abc", "def", "gh"]);
+        assert_eq!(wrap_path("/a.png", 20), ["/a.png"]);
+        let dialog = Dialog { path: path.repeat(40), width: 1, height: 1, bytes: 1 };
+        let layout = DialogLayout::new(&dialog, 1280, 720, 1);
+        assert!(layout.rect.y0 >= 0 && layout.rect.y1 <= 720);
+        assert!(layout.path[0].starts_with('\u{2026}'));
     }
 }

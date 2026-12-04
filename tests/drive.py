@@ -41,6 +41,7 @@ PICKER_UP_Y = 382
 PICKER_VALUE_Y = 404
 PICKER_DOWN_Y = 426
 PICKER_OK = (190, 452)
+DIALOG_COLUMNS = 57
 
 
 def parse(line):
@@ -173,6 +174,21 @@ class Viewer:
 
     def picker_ok(self):
         return self.at(*PICKER_OK)
+
+    def dialog_button(self, name, path):
+        """Centre of the button Open or Cancel in the warning dialog for the file `path`.
+
+        The dialog is 520 wide and 164 high in the window centre; a path longer than one line of
+        57 characters adds 20 per further line.
+        """
+        lines, rest = 1, str(path)
+        while len(rest) > DIALOG_COLUMNS:
+            cut = rest.rfind("/", 1, DIALOG_COLUMNS)
+            rest = rest[cut + 1 if cut > 0 else DIALOG_COLUMNS:]
+            lines += 1
+        height = 164 + 20 * (lines - 1)
+        right = {"open": 168, "cancel": 88}[name]
+        return (self.width // 2 + 260 - right + 36, self.height // 2 + height // 2 - 36 + 12)
 
     def slider(self, row, position):
         """Point on a slider for a position from 0 to 1."""

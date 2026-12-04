@@ -19,9 +19,9 @@ use crate::{save_avif, save_gif, save_jpeg, save_png, save_tiff, save_webp};
 
 pub struct SaveRequest<'a> {
     pub path: &'a Path,
-    /// Orientation the file asks for now.
+    /// refid: 98
     pub file_orient: Orient,
-    /// Orientation the view shows: `file_orient` followed by the user's rotations.
+    /// refid: 99
     pub view_orient: Orient,
     pub adjust: Adjust,
 }
@@ -33,9 +33,9 @@ pub enum Saved {
     Pixels,
 }
 
-/// The fastest speed of the encoder: 12 megapixels take 6.9 s on one core, speed 4 takes 42 s for a file 22 % smaller.
+/// refid: 100
 const AVIF_SPEED: u8 = 10;
-/// The quality the image crate itself uses for AVIF; the quality of the original is not read.
+/// refid: 101
 const AVIF_QUALITY: u8 = 80;
 const GIF_COLORS: usize = 256;
 const ICO_ENTRY: usize = 16;
@@ -104,7 +104,7 @@ impl Pixels {
         Pixels { width, height, color: self.color, data }
     }
 
-    /// Applies the curve to the colour channels at the bit depth of the image; alpha stays.
+    /// refid: 102
     fn adjusted(mut self, adjust: Adjust) -> Pixels {
         if adjust.is_unchanged() {
             return self;
@@ -231,7 +231,7 @@ fn gif(original: &[u8], request: &SaveRequest) -> Result<Vec<u8>, String> {
     Ok(encoded)
 }
 
-/// The image crate decodes one entry of an ICO file, so each entry is decoded as a file of its own.
+/// refid: 103
 fn ico(original: &[u8], request: &SaveRequest) -> Result<Vec<u8>, String> {
     const DAMAGED: &str = "Save failed: damaged ICO file";
     if original.get(2) == Some(&2) {
@@ -332,8 +332,7 @@ fn build(original: &[u8], request: &SaveRequest) -> Result<(Vec<u8>, Saved), Str
     Ok((bytes?, Saved::Pixels))
 }
 
-/// Writes a temporary file in the folder of the original and renames it over the original: after any error the
-/// original is the old file as a whole.
+/// refid: 104
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut name = OsString::from(".");
@@ -351,7 +350,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::rename(&temporary, path)
     })();
     match written {
-        // The file is renamed also on a file system that cannot sync a folder.
+        // refid: 105
         Ok(()) => drop(fs::File::open(folder).and_then(|folder| folder.sync_all())),
         Err(_) => drop(fs::remove_file(&temporary)),
     }

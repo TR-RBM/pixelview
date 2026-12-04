@@ -10,7 +10,7 @@ unsafe extern "C" {
 
 const CLOCK_MONOTONIC: i32 = 1;
 
-/// refid: 52
+/// refid: 161
 pub fn now_ns() -> u64 {
     let mut time = Timespec { seconds: 0, nanoseconds: 0 };
     unsafe { clock_gettime(CLOCK_MONOTONIC, &mut time) };
@@ -23,7 +23,7 @@ pub fn peak_rss_kb() -> Option<u64> {
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// refid: 53
+/// refid: 162
 pub struct Timing {
     enabled: bool,
     input: Option<(&'static str, u64)>,
@@ -35,7 +35,7 @@ impl Timing {
         Timing { enabled, input: None, first_window: true }
     }
 
-    /// refid: 54
+    /// refid: 163
     pub fn input(&mut self, name: &'static str) {
         if self.enabled && self.input.is_none() {
             self.input = Some((name, now_ns()));
@@ -46,7 +46,7 @@ impl Timing {
         self.input = None;
     }
 
-    /// refid: 55
+    /// refid: 164
     pub fn drawn(&mut self, new_image: Option<(u32, u32)>, window: (u32, u32), settled: bool) {
         if !self.enabled {
             return;

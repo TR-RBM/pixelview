@@ -18,7 +18,7 @@ fn damaged<T>() -> Result<T, String> {
     Err(DAMAGED.into())
 }
 
-/// refid: 83
+/// refid: 28
 struct Bytes<'a> {
     data: &'a [u8],
 }
@@ -57,7 +57,7 @@ impl<'a> Bytes<'a> {
         Ok([bytes[0], bytes[1], bytes[2], bytes[3]])
     }
 
-    /// refid: 84
+    /// refid: 29
     fn next_box(&mut self) -> Result<Option<(Kind, &'a [u8])>, String> {
         if self.data.is_empty() {
             return Ok(None);
@@ -89,19 +89,19 @@ fn find_box<'a>(data: &'a [u8], wanted: &Kind) -> Result<Option<&'a [u8]>, Strin
     Ok(None)
 }
 
-/// refid: 85
+/// refid: 30
 pub struct Scan {
     pub animation_brand: bool,
-    /// refid: 86
+    /// refid: 31
     pub ftyp: Vec<u8>,
-    /// refid: 87
+    /// refid: 32
     pub meta: Option<Vec<u8>>,
-    /// refid: 88
+    /// refid: 33
     pub moov: Option<Vec<u8>>,
     pub moov_header: usize,
 }
 
-/// refid: 89
+/// refid: 34
 pub fn scan<R: Read + Seek>(file: &mut R, len: u64) -> Result<Scan, String> {
     let mut scan = Scan { animation_brand: false, ftyp: Vec::new(), meta: None, moov: None, moov_header: 0 };
     let mut at = 0u64;
@@ -176,22 +176,22 @@ pub fn scan<R: Read + Seek>(file: &mut R, len: u64) -> Result<Scan, String> {
     Ok(scan)
 }
 
-/// refid: 90
+/// refid: 35
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     File { offset: u64, length: u64 },
     Idat { offset: u64, length: u64 },
 }
 
-/// refid: 91
+/// refid: 36
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Item {
     pub size: Option<(u32, u32)>,
-    /// refid: 92
+    /// refid: 37
     pub turns: Option<u8>,
-    /// refid: 93
+    /// refid: 38
     pub mirror: Option<u8>,
-    /// refid: 94
+    /// refid: 39
     pub data_end: u64,
     pub exif: Option<Place>,
 }
@@ -241,7 +241,7 @@ fn read_iloc(body: &[u8]) -> Result<Vec<Location>, String> {
     Ok(items)
 }
 
-/// refid: 95
+/// refid: 40
 fn read_iinf(body: &[u8]) -> Result<Vec<u32>, String> {
     let mut bytes = Bytes { data: body };
     let version = bytes.u8()?;
@@ -271,7 +271,7 @@ fn read_iinf(body: &[u8]) -> Result<Vec<u32>, String> {
     Ok(found)
 }
 
-/// refid: 96
+/// refid: 41
 fn read_iref(body: &[u8], target: u32) -> Result<Vec<u32>, String> {
     let mut bytes = Bytes { data: body };
     let version = bytes.u8()?;
@@ -291,7 +291,7 @@ fn read_iref(body: &[u8], target: u32) -> Result<Vec<u32>, String> {
     Ok(found)
 }
 
-/// refid: 97
+/// refid: 42
 fn read_ipma(body: &[u8], target: u32) -> Result<Vec<usize>, String> {
     let mut bytes = Bytes { data: body };
     let version = bytes.u8()?;
@@ -312,7 +312,7 @@ fn read_ipma(body: &[u8], target: u32) -> Result<Vec<usize>, String> {
     Ok(found)
 }
 
-/// refid: 98
+/// refid: 43
 fn read_transforms<'a>(
     boxes: impl Iterator<Item = (Kind, &'a [u8])>,
     turns: &mut Option<u8>,
@@ -390,7 +390,7 @@ pub fn read_meta(meta: &[u8]) -> Result<Item, String> {
     Ok(item)
 }
 
-/// refid: 99
+/// refid: 44
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sequence {
     pub width: u32,
@@ -457,7 +457,7 @@ fn read_track(trak: &[u8]) -> Result<Option<Sequence>, String> {
     Ok(Some(Sequence { width, height, frames, turns, mirror }))
 }
 
-/// refid: 100
+/// refid: 45
 pub fn read_moov(moov: &[u8], header: usize) -> Result<Option<Sequence>, String> {
     let mut boxes = Bytes { data: moov.get(header..).ok_or(DAMAGED)? };
     while let Some((kind, trak)) = boxes.next_box()? {
@@ -473,7 +473,7 @@ pub fn read_moov(moov: &[u8], header: usize) -> Result<Option<Sequence>, String>
 const TAG_ORIENTATION: u16 = 0x0112;
 const TYPE_SHORT: u16 = 3;
 
-/// refid: 101
+/// refid: 46
 fn read_place<R: Read + Seek>(
     file: &mut R,
     len: u64,
@@ -516,7 +516,7 @@ fn read_place<R: Read + Seek>(
     }
 }
 
-/// refid: 102
+/// refid: 47
 pub fn exif_orientation<R: Read + Seek>(
     file: &mut R,
     len: u64,

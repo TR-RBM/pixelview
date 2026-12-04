@@ -232,6 +232,147 @@ def slideshow_part(session):
     return gaps
 
 
+def same(first, second, box=None):
+    if box:
+        first, second = first.crop(box), second.crop(box)
+    return ImageChops.difference(first, second).getbbox() is None
+
+
+def animation_part(session):
+    """Space pauses and continues, comma and period step and pause."""
+    viewer = session.start([str(IMAGES / "gif-animated.gif")])
+    session.expect(viewer.wait_event("image", timeout=20.0) is not None, "the animation was not drawn")
+    time.sleep(0.5)
+    first = session.shot("animation-1")
+    time.sleep(0.7)
+    session.expect(not same(first, session.shot("animation-2")), "the animation does not play")
+    viewer.key("key Space (pause animation)", "space")
+    paused = session.shot("animation-paused")
+    time.sleep(1.2)
+    session.expect(same(paused, session.shot("animation-paused-2")), "the animation went on while paused")
+    viewer.key("key period", "period")
+    after = session.shot("animation-next")
+    session.expect(not same(paused, after), "period did not show the next frame")
+    viewer.key("key comma", "comma")
+    session.expect(same(paused, session.shot("animation-previous")), "comma did not show the previous frame")
+    viewer.key("key Space (continue animation)", "space")
+    time.sleep(0.2)
+    first = session.shot("animation-3")
+    time.sleep(0.7)
+    session.expect(not same(first, session.shot("animation-4")), "the animation did not continue")
+    viewer.key("key period (while playing)", "period")
+    stepped = session.shot("animation-stepped")
+    time.sleep(1.2)
+    session.expect(same(stepped, session.shot("animation-stepped-2")), "stepping did not pause playback")
+    viewer.close()
+
+
+def dialog_part(session):
+    """An image above 1 GB shows the warning dialog; Cancel keeps the empty window, Open decodes."""
+    large = IMAGES / "limit-above-15700x16000.png"
+    viewer = session.start([str(large)])
+    session.expect(viewer.wait_event("image", timeout=2.0) is None, "the large image was decoded without asking")
+    empty_corner = (0, 0, 400, 300)
+    shot = session.shot("dialog")
+    session.expect(shot.getpixel((100, 100)) == (0, 0, 0), "the window is not empty behind the dialog")
+    viewer.click_at("dialog Cancel", *viewer.dialog_button("cancel", large))
+    shot = session.shot("dialog-cancelled")
+    session.expect(shot.getpixel((viewer.width // 2, viewer.height // 2)) == (0, 0, 0), "Cancel did not close the dialog")
+    session.expect(same(shot, shot.point(lambda value: 0), empty_corner), "the window is not empty after Cancel")
+    session.expect(viewer.wait_event("image", timeout=1.0) is None, "Cancel decoded the image")
+    session.expect(viewer.alive(), "the viewer closed after Cancel")
+    viewer.close()
+    viewer = session.start([str(large)])
+    time.sleep(1.0)
+    seen = len(viewer.events)
+    viewer.click_at("dialog Open", *viewer.dialog_button("open", large))
+    event = viewer.wait_event("image", start=seen, timeout=120.0)
+    session.expect(event is not None, "Open did not decode the image")
+    if event:
+        print("large image after Open: peak_rss_kb", event["peak_rss_kb"], flush=True)
+    session.shot("dialog-opened")
+    viewer.close()
+
+
+def failed_part(session):
+    """A file that cannot be opened shows its name and the reason; no file shows an empty window."""
+    for name in ("not-an-image.xyz", "text-file.jpg"):
+        viewer = session.start([str(IMAGES / name)])
+        time.sleep(0.8)
+        session.expect(viewer.alive(), name + ": the viewer closed")
+        shot = session.shot("failed-" + name.split(".")[0])
+        centre = shot.crop((viewer.width // 2 - 300, viewer.height // 2 - 100, viewer.width // 2 + 300, viewer.height // 2 + 100))
+        session.expect(centre.getbbox() is not None, name + ": no message in the window")
+        viewer.close()
+    viewer = session.start([])
+    session.expect(viewer.wait_event("window", timeout=5.0) is not None, "no window without a file")
+    time.sleep(0.3)
+    shot = session.shot("empty")
+    session.expect(shot.getbbox() is None, "the window without a file is not empty")
+    viewer.close()
+
+
+def exif_orientation(path):
+    with Image.open(path) as image:
+        return image.getexif().get(0x0112, 1)
+
+
+def corner_colour(path):
+    """The pure colour nearest to the top-left block of the stored pixels."""
+    with Image.open(path) as image:
+        pixel = image.convert("RGB").getpixel((8, 8))
+    return tuple(255 if value >= 128 else 0 for value in pixel)
+
+
+def save_part(session):
+    """Ctrl+S writes the rotation as a tag to a JPEG and as pixels to a PNG, and effects as pixels."""
+    jpeg = session.work / "save.jpg"
+    png = session.work / "save.png"
+    shutil.copy(IMAGES / "jpeg-orientation-1.jpg", jpeg)
+    shutil.copy(IMAGES / "png-opaque.png", png)
+    with Image.open(jpeg) as image:
+        jpeg_pixels = image.convert("RGB").copy()
+
+    viewer = session.start([str(jpeg)])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.3)
+    viewer.key("key R (before save)", "r")
+    time.sleep(0.5)
+    session.expect(exif_orientation(jpeg) == 1, "the JPEG changed without Ctrl+S")
+    viewer.key("key Ctrl+S (JPEG rotation)", "ctrl+s")
+    time.sleep(0.8)
+    session.shot("saved-notice")
+    session.expect(exif_orientation(jpeg) == 6, "the JPEG has EXIF orientation {}, expected 6".format(exif_orientation(jpeg)))
+    with Image.open(jpeg) as image:
+        session.expect(image.size == (240, 180), "the JPEG pixels were written again")
+        session.expect(same(jpeg_pixels, image.convert("RGB")), "the JPEG pixels changed")
+    viewer.close()
+
+    viewer = session.start([str(jpeg)])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.3)
+    viewer.open_panel()
+    viewer.click_at("button Invert (before save)", *viewer.invert())
+    viewer.click_at("button save (JPEG effect)", *viewer.action("save"))
+    time.sleep(1.0)
+    session.expect(exif_orientation(jpeg) == 1, "the EXIF orientation is not normal after writing pixels")
+    with Image.open(jpeg) as image:
+        session.expect(image.size == (180, 240), "the rotated JPEG has size {}".format(image.size))
+    session.expect(corner_colour(jpeg) == (255, 255, 0), "the JPEG corner is {}, expected inverted blue".format(corner_colour(jpeg)))
+    viewer.close()
+
+    viewer = session.start([str(png)])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.3)
+    viewer.key("key Shift+R (before save)", "shift+r")
+    viewer.key("key Ctrl+S (PNG rotation)", "ctrl+s")
+    time.sleep(0.8)
+    with Image.open(png) as image:
+        session.expect(image.size == (180, 240), "the rotated PNG has size {}".format(image.size))
+    session.expect(corner_colour(png) == (0, 255, 0), "the PNG corner is {}, expected green".format(corner_colour(png)))
+    viewer.close()
+
+
 def report(session, steps, refresh, out):
     frame_ms = 1000.0 / refresh
     lines = [["input", "redraw_ms", "worst_redraw_ms", "end_to_end_ms", "slow"]]
@@ -276,6 +417,9 @@ def main():
             steps += session.viewer.steps
             slideshow_part(session)
             steps += session.viewer.steps
+            for part in (animation_part, failed_part, save_part, dialog_part):
+                part(session)
+                steps += session.viewer.steps
         finally:
             if session.viewer:
                 session.viewer.close()

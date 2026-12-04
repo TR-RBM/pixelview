@@ -620,9 +620,9 @@ impl App {
     }
 
     fn hit_at(&self, x: f64, y: f64) -> Option<Hit> {
-        if self.dialog.is_some() {
+        if let Some((dialog, _)) = &self.dialog {
             let (width, height) = self.window_size();
-            return DialogLayout::new(width, height, self.scale()).hit(x, y);
+            return DialogLayout::new(dialog, width, height, self.scale()).hit(x, y);
         }
         if self.panel_visible { self.layout().hit(x, y) } else { None }
     }
@@ -1254,7 +1254,7 @@ impl App {
             picker: self.picker.clone(),
         };
         let layout = self.panel_visible.then(|| Layout::new(&values, width, scale));
-        let dialog_layout = self.dialog.as_ref().map(|_| DialogLayout::new(width, height, scale));
+        let dialog_layout = self.dialog.as_ref().map(|(dialog, _)| DialogLayout::new(dialog, width, height, scale));
         let mut overlays = Rect::default();
         if let Some(layout) = &layout {
             overlays = overlays.union(layout.panel);

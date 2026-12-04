@@ -646,7 +646,7 @@ static DROP_DOWN: IconPixels = pixels([
     "................",
 ]);
 
-/// refid: 16
+/// refid: 69
 pub fn icon(id: IconId) -> &'static IconPixels {
     match id {
         IconId::Options => &OPTIONS,

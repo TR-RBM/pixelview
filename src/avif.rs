@@ -22,7 +22,7 @@ pub struct AvifInfo {
 const NO_SIZE: &str = "Image size is missing in the file header";
 const NO_SEQUENCE: &str = "Not an animated AVIF file";
 
-/// refid: 70
+/// refid: 14
 fn container_orient(turns: Option<u8>, mirror: Option<u8>) -> Orient {
     let mut orient = Orient::NORMAL;
     for _ in 0..turns.unwrap_or(0) {
@@ -34,6 +34,14 @@ fn container_orient(turns: Option<u8>, mirror: Option<u8>) -> Orient {
         None => {}
     }
     orient
+}
+
+/// refid: 15
+fn orientation(tag: Option<u16>, turns: Option<u8>, mirror: Option<u8>) -> Orient {
+    match (tag, turns.is_some() || mirror.is_some()) {
+        (Some(tag), false) => Orient::from_exif(tag),
+        _ => container_orient(turns, mirror),
+    }
 }
 
 fn probe_from<R: Read + Seek>(file: &mut R, len: u64) -> Result<AvifInfo, String> {
@@ -69,10 +77,7 @@ fn probe_from<R: Read + Seek>(file: &mut R, len: u64) -> Result<AvifInfo, String
     if width == 0 || height == 0 {
         return Err(DAMAGED.into());
     }
-    let orient = match tag {
-        Some(tag) => Orient::from_exif(tag),
-        None => container_orient(turns, mirror),
-    };
+    let orient = orientation(tag, turns, mirror);
     Ok(AvifInfo { width, height, animated, orient })
 }
 
@@ -82,7 +87,7 @@ pub fn probe(path: &Path) -> Result<AvifInfo, String> {
     probe_from(&mut file, len)
 }
 
-/// refid: 71
+/// refid: 16
 struct Samples {
     places: Vec<(u64, usize)>,
     width: u32,
@@ -98,7 +103,7 @@ fn is_av1(track: &Track) -> Option<(u32, u32)> {
     }
 }
 
-/// refid: 72
+/// refid: 17
 fn samples(track: &Track, len: u64) -> Result<Samples, String> {
     let (width, height) = is_av1(track).ok_or(DAMAGED)?;
     let (Some(stsc), Some(stco), Some(stsz)) = (&track.stsc, &track.stco, &track.stsz) else {
@@ -132,7 +137,7 @@ fn samples(track: &Track, len: u64) -> Result<Samples, String> {
     Ok(Samples { places, width, height })
 }
 
-/// refid: 73
+/// refid: 18
 fn delays(timescale: u64, runs: impl Iterator<Item = (u32, u32)>, frames: usize) -> Result<Vec<u32>, String> {
     let timescale = u128::from(timescale);
     if timescale == 0 {
@@ -165,7 +170,7 @@ fn decoder(samples: &Samples) -> Result<dav1d::Decoder, String> {
     dav1d::Decoder::with_settings(&settings).map_err(|error| format!("AV1 decoder cannot start ({error})"))
 }
 
-/// refid: 74
+/// refid: 19
 fn decode<R: Read + Seek>(
     decoder: &mut dav1d::Decoder,
     file: &mut R,
@@ -346,7 +351,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images")
     }
 
-    /// refid: 75
+    /// refid: 20
     fn manifest() -> Vec<Row> {
         let text = std::fs::read_to_string(images().join("manifest.tsv")).unwrap();
         let mut rows = Vec::new();
@@ -400,7 +405,7 @@ mod tests {
         }
     }
 
-    /// refid: 76
+    /// refid: 21
     fn header_bytes(bytes: &[u8]) -> u64 {
         let mut at = 0;
         let mut total = 0;
@@ -426,16 +431,26 @@ mod tests {
     }
 
     #[test]
+    fn exif_tag_counts_only_without_irot_and_imir() {
+        assert_eq!(orientation(Some(6), None, None).to_exif(), 6);
+        assert_eq!(orientation(Some(1), Some(1), None).to_exif(), 8);
+        assert_eq!(orientation(Some(6), Some(0), None).to_exif(), 1);
+        assert_eq!(orientation(Some(6), None, Some(1)).to_exif(), 2);
+        assert_eq!(orientation(None, Some(3), None).to_exif(), 6);
+        assert_eq!(orientation(None, None, None).to_exif(), 1);
+    }
+
+    #[test]
     fn manifest_covers_all_orientations_and_both_sources() {
         let rows = manifest();
         let mut seen: Vec<u16> = rows.iter().map(|row| row.orientation).collect();
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen, [1, 2, 3, 4, 5, 6, 7, 8]);
-        assert!(rows.iter().any(|row| row.path == "avif-exif-8-irot-0.avif" && row.orientation == 8));
+        assert!(rows.iter().any(|row| row.path == "avif-exif-1-irot-1.avif" && row.orientation == 8));
     }
 
-    /// refid: 77
+    /// refid: 22
     #[test]
     fn probe_agrees_with_other_readers() {
         for row in manifest().iter().filter(|row| row.frames == 1) {
@@ -456,7 +471,7 @@ mod tests {
         }
     }
 
-    /// refid: 78
+    /// refid: 23
     #[test]
     fn orientation_puts_the_marks_right() {
         let marks = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
@@ -498,7 +513,7 @@ mod tests {
         println!("{}", report.join("\n"));
     }
 
-    /// refid: 79
+    /// refid: 24
     fn sample_entry_width(bytes: &[u8]) -> usize {
         let find = |from: usize, word: &[u8]| from + bytes[from..].windows(4).position(|window| window == word).unwrap();
         find(find(find(0, b"moov"), b"stsd"), b"av01") + 4 + 24
@@ -590,7 +605,7 @@ mod tests {
         assert_eq!(delays(1, [(u32::MAX, u32::MAX)].into_iter(), 2), Ok(vec![u32::MAX, u32::MAX]));
     }
 
-    /// refid: 80
+    /// refid: 25
     fn avifdec_durations(path: &Path) -> (Vec<u64>, u64) {
         let output = Command::new("avifdec").arg("--info").arg(path).output().expect("avifdec is not installed");
         let text = String::from_utf8(output.stdout).unwrap();
@@ -610,7 +625,7 @@ mod tests {
         (durations, timescale)
     }
 
-    /// refid: 81
+    /// refid: 26
     fn compare_with_avifdec(row: &Row, folder: &Path) -> u32 {
         let path = images().join(&row.path);
         let frames = frames_of(&read(row)).unwrap_or_else(|error| panic!("{}: {error}", row.path));
@@ -649,7 +664,7 @@ mod tests {
         largest
     }
 
-    /// refid: 82
+    /// refid: 27
     const TOLERANCE: u32 = 129;
 
     #[test]

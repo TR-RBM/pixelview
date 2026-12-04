@@ -5,11 +5,10 @@ const Y_RESOLUTION: u16 = 283;
 const EXIF_IFD: u16 = 34665;
 const GPS_IFD: u16 = 34853;
 const INTEROPERABILITY_IFD: u16 = 40965;
-/// The EXIF directory lies in the first directory, the interoperability directory in the EXIF directory.
+/// refid: 149
 const SUB_DIRECTORIES: u8 = 2;
 
-/// The tags of the first directory that describe the picture and not the layout of its pixel data: description,
-/// maker, model, resolution, software, date, artist, host, copyright, XMP, IPTC, Photoshop, EXIF and GPS.
+/// refid: 150
 const KEPT: [u16; 16] =
     [270, 271, 272, X_RESOLUTION, Y_RESOLUTION, 296, 305, 306, 315, 316, 700, 33432, 33723, 34377, EXIF_IFD, GPS_IFD];
 
@@ -109,7 +108,7 @@ impl Writer {
         self.data.len() as u32
     }
 
-    /// Copies the entry with its value into this file, in the byte order of this file.
+    /// refid: 151
     fn copy(&mut self, old: &Tiff, entry: &Entry, depth: u8) -> Option<Entry> {
         if matches!(entry.tag, EXIF_IFD | GPS_IFD | INTEROPERABILITY_IFD) {
             if depth == SUB_DIRECTORIES {
@@ -153,8 +152,7 @@ impl Writer {
     }
 }
 
-/// Appends a new first directory to the encoded file: its own entries and the kept entries of the original with
-/// their values. With a transposition the resolutions of the two axes change places.
+/// refid: 152
 pub fn with_metadata_of(encoded: Vec<u8>, original: &[u8], transposed: bool) -> Result<Vec<u8>, String> {
     let old = Tiff::open(original).ok_or(DAMAGED)?;
     let (old_entries, _) = old.first().ok_or(DAMAGED)?;

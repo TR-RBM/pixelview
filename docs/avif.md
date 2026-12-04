@@ -1,24 +1,33 @@
-## refid: 70
+## refid: 14
 
 ```text
 /// `irot` turns anti-clockwise by quarter turns, then `imir` exchanges top and bottom (0) or left
 /// and right (1); MIAF (ISO/IEC 23000-22) sets this order.
 ```
 
-## refid: 71
+## refid: 15
+
+```text
+/// `irot` and `imir` come first, as MIAF says and as libavif, Pillow and ImageMagick read a file:
+/// avifenc turns the EXIF orientation of a JPEG into `irot` and `imir` and sets the tag to 1, so
+/// a reader that took the tag first would show such a file unturned. The EXIF tag counts only in
+/// a file that has neither `irot` nor `imir`.
+```
+
+## refid: 16
 
 ```text
 /// One track of the image sequence: where its samples lie in the file and how large its pictures are.
 ```
 
-## refid: 72
+## refid: 17
 
 ```text
 /// Walks the chunks of a track (`stco`) with their sample counts (`stsc`) and sample sizes (`stsz`).
 /// A sample holds at least one byte and shares none, so a track has at most `len` samples.
 ```
 
-## refid: 73
+## refid: 18
 
 ```text
 /// The delay of each frame in milliseconds from the sample durations (`stts` runs of count and
@@ -27,56 +36,56 @@
 /// lasts 1 ms or longer, because 0 stands for a still image.
 ```
 
-## refid: 74
+## refid: 19
 
 ```text
 /// Feeds one sample to the decoder and returns the picture it holds.
 ```
 
-## refid: 75
+## refid: 20
 
 ```text
 /// The AVIF lines of the manifest. The files under large/ are not in Git; they count when the
     /// generator has made them.
 ```
 
-## refid: 76
+## refid: 21
 
 ```text
 /// What the top-level boxes other than `mdat` take, with 8 bytes for the header of `mdat`.
 ```
 
-## refid: 77
+## refid: 22
 
 ```text
 /// The image crate reads the stored pixels and the rotation from mp4parse, independent of the box reader here.
 ```
 
-## refid: 78
+## refid: 23
 
 ```text
 /// Looks up the four corner blocks of the shown picture in the stored pixels the image crate decodes.
 ```
 
-## refid: 79
+## refid: 24
 
 ```text
 /// Offset of the width in the sample entry of the first track.
 ```
 
-## refid: 80
+## refid: 25
 
 ```text
 /// Frame durations in units of the timescale, and the timescale, as `avifdec --info` prints them.
 ```
 
-## refid: 81
+## refid: 26
 
 ```text
 /// Largest difference to the frames avifdec writes, in units of 1/257 of an 8-bit step.
 ```
 
-## refid: 82
+## refid: 27
 
 ```text
 /// avifdec writes 16-bit values here, computed in floating point with the same bilinear chroma

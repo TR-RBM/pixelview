@@ -48,8 +48,7 @@ fn is_critical(kind: &[u8; 4]) -> bool {
     kind[0].is_ascii_uppercase()
 }
 
-/// Copies what stays true for the new pixels: the colour space chunks, the pixel size with the axes swapped on
-/// a transposition, EXIF fitted to the new pixels and every chunk the PNG standard marks as safe to copy (text).
+/// refid: 126
 fn push_kept(out: &mut Vec<u8>, chunk: &Chunk, width: u32, height: u32, transposed: bool) {
     match &chunk.kind {
         b"eXIf" => {

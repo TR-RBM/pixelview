@@ -3,9 +3,9 @@ use crate::save_exif;
 
 const DAMAGED: &str = "Save failed: damaged AVIF file";
 const XMP_TYPE: &[u8] = b"application/rdf+xml\0";
-/// Colour primaries 2 and transfer characteristics 2 of a colr box: both unspecified.
+/// refid: 106
 const UNSPECIFIED: &[u8] = &[0, 2, 0, 2];
-/// Matrix coefficients 6 (BT.601) and the full range flag: how the AVIF encoder of the image crate stores pixels.
+/// refid: 107
 const ENCODED_AS: [u8; 3] = [0, 6, 0x80];
 
 type Kind = [u8; 4];
@@ -89,8 +89,7 @@ struct Extent {
     length: u64,
 }
 
-/// Where the bytes of an item are. `offset` is absolute (the base offset of the box is added on reading); for an
-/// appended item it counts from the start of the bytes that `write` appends.
+/// refid: 108
 struct Location {
     id: u32,
     method: u16,
@@ -273,7 +272,7 @@ impl<'a> Avif<'a> {
         self.children.iter().find(|(child, _)| child == kind).map(|(_, raw)| raw)
     }
 
-    /// The place of an item in the file, if it is one run of bytes there.
+    /// refid: 109
     fn range(&self, id: u32) -> Option<std::ops::Range<usize>> {
         let location = self.locations.iter().find(|location| location.id == id)?;
         let [extent] = location.extents.as_slice() else { return None };
@@ -289,7 +288,7 @@ impl<'a> Avif<'a> {
         self.items.iter().find(|item| &item.kind == kind && item.content_type == content_type).map(|item| item.id)
     }
 
-    /// The range of the TIFF block of the Exif item in the file.
+    /// refid: 110
     fn exif_range(&self) -> Option<std::ops::Range<usize>> {
         let range = self.range(self.item(b"Exif", b"")?)?;
         let skip = u32::from_be_bytes(self.file.get(range.start..range.start + 4)?.try_into().ok()?) as usize;
@@ -309,8 +308,7 @@ impl<'a> Avif<'a> {
         })
     }
 
-    /// Puts the bytes of a new or an existing item into a new mdat box at the end of the file. A new item is tied to
-    /// the primary item as its description (cdsc).
+    /// refid: 111
     fn set_item(&mut self, kind: &Kind, name: &[u8], content_type: &[u8], payload: &[u8]) -> Result<(), String> {
         let offset = self.tail.len() as u64;
         self.tail.extend_from_slice(payload);
@@ -354,7 +352,7 @@ impl<'a> Avif<'a> {
         u16::try_from(at + 1).ok().filter(|index| *index < 0x8000).ok_or("Save not supported: AVIF with more than 32767 properties".into())
     }
 
-    /// Sets irot and imir of the primary item and, in an image sequence, of the colour track.
+    /// refid: 112
     fn set_transform(&mut self, orient: Orient) -> Result<(), String> {
         let transforms = transform_boxes(orient)?;
         let mut added = Vec::new();
@@ -427,7 +425,7 @@ impl<'a> Avif<'a> {
         boxed(b"iprp", &[&container, &boxed(b"ipma", &[&list])?])
     }
 
-    /// Writes iloc with absolute offsets; `moved` gives the new place of an offset of the original file.
+    /// refid: 113
     fn locations_box(&self, offset_size: usize, moved: &Moved, tail_at: u64) -> Result<Vec<u8>, String> {
         let wide = self.location_version >= 2;
         let lengths = self.locations.iter().flat_map(|location| location.extents.iter()).map(|extent| extent.length);
@@ -523,7 +521,7 @@ impl<'a> Avif<'a> {
     }
 }
 
-/// The parts of the original file that get another length, each with the number of bytes it grows by.
+/// refid: 114
 struct Moved(Vec<(std::ops::Range<usize>, i64)>);
 
 impl Moved {
@@ -568,8 +566,7 @@ fn is_alpha_track(track: &[u8]) -> bool {
     boxes(&track[8..]).is_ok_and(|children| children.iter().any(|child| &child.kind == b"tref" && child.body.get(4..8) == Some(b"auxl")))
 }
 
-/// Rebuilds the box with the transforms in the first sample entry of the colour track: libavif reads the transforms of
-/// an image sequence there and not from the meta box.
+/// refid: 115
 fn rebuilt(raw: &[u8], path: &[&Kind], transforms: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     let entry = boxes(raw)?.into_iter().next().ok_or(DAMAGED)?;
     let mut parts: Vec<Vec<u8>> = Vec::new();
@@ -601,7 +598,7 @@ fn rebuilt(raw: &[u8], path: &[&Kind], transforms: &[Vec<u8>]) -> Result<Vec<u8>
     boxed(&entry.kind, &slices)
 }
 
-/// An image sequence addresses its samples by file offset (stco, co64); these move with the data.
+/// refid: 116
 fn move_chunk_offsets(file: &mut [u8], moved: &Moved) -> Result<(), String> {
     let mut tables = Vec::new();
     let mut open = vec![(0, file.len(), 0)];
@@ -640,8 +637,7 @@ fn exif_payload(tiff: &[u8]) -> Vec<u8> {
     [&[0; 4], tiff].concat()
 }
 
-/// Sets the EXIF orientation tag and the transforms of the container (irot, imir) to the same orientation: libavif
-/// and the readers built on it follow the transforms and ignore the tag.
+/// refid: 117
 pub fn set_orientation(file: &[u8], orient: Orient) -> Result<Vec<u8>, String> {
     let mut avif = Avif::parse(file)?;
     let value = orient.to_exif();
@@ -664,7 +660,7 @@ pub fn set_orientation(file: &[u8], orient: Orient) -> Result<Vec<u8>, String> {
     avif.write()
 }
 
-/// Carries EXIF, XMP, the ICC profile and the colour description of the original over to the newly encoded file.
+/// refid: 118
 pub fn with_metadata_of(encoded: &[u8], original: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let old = Avif::parse(original)?;
     let mut new = Avif::parse(encoded)?;

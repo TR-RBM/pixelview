@@ -6,10 +6,11 @@ use std::time::SystemTime;
 
 use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
-use image::{AnimationDecoder, ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use image::{AnimationDecoder, ColorType, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 
 use crate::avif;
+use crate::avif_boxes;
 use crate::frame::Frame;
 use crate::orient::Orient;
 
@@ -28,6 +29,7 @@ const FORMATS: [ImageFormat; 8] = [
 ];
 
 pub const NOT_SUPPORTED: &str = "File format is not supported";
+const TOO_LARGE: &str = "Image is too large";
 
 pub fn has_supported_extension(path: &Path) -> bool {
     path.extension()
@@ -37,20 +39,47 @@ pub fn has_supported_extension(path: &Path) -> bool {
 
 #[derive(Clone, Copy)]
 pub struct Probe {
-    pub format: ImageFormat,
     pub width: u32,
     pub height: u32,
 }
 
 impl Probe {
-    /// refid: 17
+    /// refid: 70
     pub fn decoded_bytes(&self) -> u64 {
         u64::from(self.width) * u64::from(self.height) * 4
     }
 }
 
-fn text(error: impl std::fmt::Display) -> String {
-    error.to_string()
+/// refid: 71
+trait Reason {
+    fn reason(self) -> String;
+}
+
+impl Reason for std::io::Error {
+    fn reason(self) -> String {
+        avif_boxes::read_error(self)
+    }
+}
+
+impl Reason for ImageError {
+    fn reason(self) -> String {
+        match self {
+            ImageError::IoError(error) => error.reason(),
+            ImageError::Unsupported(_) => NOT_SUPPORTED.into(),
+            ImageError::Limits(_) => TOO_LARGE.into(),
+            _ => avif_boxes::DAMAGED.into(),
+        }
+    }
+}
+
+impl Reason for std::num::TryFromIntError {
+    fn reason(self) -> String {
+        TOO_LARGE.into()
+    }
+}
+
+fn text(error: impl Reason) -> String {
+    error.reason()
 }
 
 fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
@@ -61,7 +90,7 @@ fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
     }
 }
 
-/// refid: 18
+/// refid: 72
 pub fn probe(path: &Path) -> Result<Probe, String> {
     let reader = open(path)?;
     let format = reader.format().ok_or(NOT_SUPPORTED)?;
@@ -71,7 +100,7 @@ pub fn probe(path: &Path) -> Result<Probe, String> {
     } else {
         reader.into_dimensions().map_err(text)?
     };
-    Ok(Probe { format, width, height })
+    Ok(Probe { width, height })
 }
 
 fn orient_of(decoder: &mut impl ImageDecoder) -> Orient {
@@ -81,7 +110,7 @@ fn orient_of(decoder: &mut impl ImageDecoder) -> Orient {
         .unwrap_or_default()
 }
 
-/// refid: 19
+/// refid: 73
 fn compact(mut frame: Frame) -> Frame {
     if frame.channels != 4 || frame.data.chunks_exact(4).any(|pixel| pixel[3] != 255) {
         return frame;
@@ -118,7 +147,7 @@ fn read_still(decoder: impl ImageDecoder) -> Result<Frame, String> {
     Ok(compact(frame))
 }
 
-/// refid: 20
+/// refid: 74
 fn frame_delay(delay: image::Delay) -> u32 {
     let (numerator, denominator) = delay.numer_denom_ms();
     let milliseconds = if denominator == 0 { 0 } else { numerator / denominator };
@@ -143,7 +172,7 @@ fn read_frames<'a>(
     Ok(())
 }
 
-/// refid: 21
+/// refid: 75
 pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Result<(), String> {
     let reader = open(path)?;
     match reader.format() {
@@ -218,7 +247,7 @@ fn digits_end(text: &[char], start: usize) -> usize {
     end
 }
 
-/// refid: 22
+/// refid: 76
 pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     let a: Vec<char> = left.chars().flat_map(char::to_lowercase).collect();
     let b: Vec<char> = right.chars().flat_map(char::to_lowercase).collect();
@@ -244,7 +273,7 @@ pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     (a.len() - i).cmp(&(b.len() - j)).then_with(|| left.cmp(right))
 }
 
-/// refid: 23
+/// refid: 77
 pub fn list_folder(folder: &Path) -> Vec<Entry> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();

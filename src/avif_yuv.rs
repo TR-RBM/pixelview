@@ -8,13 +8,13 @@ pub enum Layout {
     I444,
 }
 
-/// refid: 103
+/// refid: 48
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Matrix {
-    /// refid: 104
+    /// refid: 49
     Identity,
     YCgCo,
-    /// refid: 105
+    /// refid: 50
     KrKb { kr: i64, kb: i64, den: i64 },
 }
 
@@ -25,7 +25,7 @@ impl Matrix {
     pub const SMPTE240: Matrix = Matrix::KrKb { kr: 212, kb: 87, den: 1000 };
     pub const BT2020: Matrix = Matrix::KrKb { kr: 2627, kb: 593, den: 10000 };
 
-    /// refid: 106
+    /// refid: 51
     fn weights(self) -> [[(i128, i128); 2]; 3] {
         match self {
             Matrix::Identity => [[(0, 1); 2]; 3],
@@ -45,11 +45,11 @@ impl Matrix {
 
 pub struct Plane<'a> {
     pub data: &'a [u8],
-    /// refid: 107
+    /// refid: 52
     pub stride: usize,
 }
 
-/// refid: 108
+/// refid: 53
 pub struct Picture<'a> {
     pub width: usize,
     pub height: usize,
@@ -60,16 +60,16 @@ pub struct Picture<'a> {
     pub planes: [Plane<'a>; 3],
 }
 
-/// refid: 109
+/// refid: 54
 const SHIFT: u32 = 40;
-/// refid: 110
+/// refid: 55
 const CHROMA_SCALE: i128 = 16;
 
 fn round_div(numerator: i128, denominator: i128) -> i64 {
     (2 * numerator + denominator).div_euclid(2 * denominator) as i64
 }
 
-/// refid: 111
+/// refid: 56
 #[derive(Clone, Copy, Debug)]
 struct Kernel {
     luma_zero: i64,
@@ -100,12 +100,12 @@ impl Kernel {
         ((sum + (1 << (SHIFT - 1))) >> SHIFT).clamp(0, 255) as u8
     }
 
-    /// refid: 112
+    /// refid: 57
     fn luma(&self, sample: i64) -> u8 {
         Kernel::finish(self.luma_weight * (sample - self.luma_zero))
     }
 
-    /// refid: 113
+    /// refid: 58
     fn rgb(&self, luma: i64, blue: i64, red: i64) -> [u8; 3] {
         let base = self.luma_weight * (luma - self.luma_zero);
         let (blue, red) = (blue - self.chroma_zero, red - self.chroma_zero);
@@ -129,7 +129,7 @@ fn load(plane: &Plane, row: usize, count: usize, wide: bool, out: &mut [i64]) ->
     Ok(())
 }
 
-/// refid: 114
+/// refid: 59
 fn neighbour(line: usize, row: usize, rows: usize) -> usize {
     if line == 0 {
         row
@@ -140,7 +140,7 @@ fn neighbour(line: usize, row: usize, rows: usize) -> usize {
     }
 }
 
-/// refid: 115
+/// refid: 60
 fn chroma_row(
     picture: &Picture,
     plane: &Plane,
@@ -181,7 +181,7 @@ fn check(picture: &Picture) -> Result<(), String> {
     Ok(())
 }
 
-/// refid: 116
+/// refid: 61
 fn convert_rows(colour: &Picture, alpha: Option<&Picture>, first: usize, rows: &mut [u8]) -> Result<(), String> {
     let width = colour.width;
     let channels = if alpha.is_some() { 4 } else { 3 };
@@ -224,10 +224,10 @@ fn convert_rows(colour: &Picture, alpha: Option<&Picture>, first: usize, rows: &
     Ok(())
 }
 
-/// refid: 117
+/// refid: 62
 const BAND_PIXELS: usize = 1 << 14;
 
-/// refid: 118
+/// refid: 63
 pub fn to_rgb(colour: &Picture, alpha: Option<&Picture>) -> Result<Vec<u8>, String> {
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
     to_rgb_on(threads, colour, alpha)
@@ -272,7 +272,7 @@ mod tests {
     const MATRICES: [Matrix; 6] =
         [Matrix::BT709, Matrix::FCC, Matrix::BT601, Matrix::SMPTE240, Matrix::BT2020, Matrix::YCgCo];
 
-    /// refid: 119
+    /// refid: 64
     fn exact(depth: u8, full_range: bool, matrix: Matrix, luma: i64, chroma: [i64; 2]) -> [(i128, i128); 3] {
         let step = 1i128 << (depth - 8);
         let peak = (1i128 << depth) - 1;
@@ -309,7 +309,7 @@ mod tests {
         [red, green, blue].map(|value| mul((255, 1), value))
     }
 
-    /// refid: 120
+    /// refid: 65
     fn is_rounded(got: u8, value: (i128, i128)) -> bool {
         let (n, d) = value;
         assert!(d > 0);
@@ -419,7 +419,7 @@ mod tests {
         }
     }
 
-    /// refid: 121
+    /// refid: 66
     fn spread(width: usize, height: usize, layout: Layout, chroma: &[u8]) -> Vec<i64> {
         let columns = if layout == Layout::I444 { width } else { width.div_ceil(2) };
         let rows = if layout == Layout::I420 { height.div_ceil(2) } else { height };
