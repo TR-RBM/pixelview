@@ -58,6 +58,7 @@ class Viewer:
         self.environment = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=config_home)
         self.width = width
         self.height = height
+        self.origin = (0, 0)
         self.events = []
         self.steps = []
         self.started_ns = time.monotonic_ns()
@@ -136,11 +137,38 @@ class Viewer:
         return self.step(name + " (release)", "mouseup", "1")
 
     def panel_x(self):
-        return self.width - MARGIN - PANEL_WIDTH
+        return self.origin[0] + self.width - MARGIN - PANEL_WIDTH
 
-    def at(self, x, y):
-        """Window coordinates of a point given relative to the panel."""
-        return (self.panel_x() + x, MARGIN + y)
+    def at(self, x, y, panel_width=PANEL_WIDTH):
+        """Screen coordinates of a point given relative to the panel."""
+        left = self.origin[0] + self.width - MARGIN - panel_width
+        return (left + x, self.origin[1] + MARGIN + y)
+
+    def window_id(self):
+        found = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--class", "pixelview"],
+            env=self.environment, check=True, capture_output=True, text=True, timeout=10,
+        )
+        return found.stdout.split()[0]
+
+    def sync_geometry(self):
+        """Reads where the window is and how large, for the points of the panel."""
+        shell = subprocess.run(
+            ["xdotool", "getwindowgeometry", "--shell", self.window_id()],
+            env=self.environment, check=True, capture_output=True, text=True, timeout=10,
+        )
+        values = dict(line.split("=", 1) for line in shell.stdout.split())
+        self.origin = (int(values["X"]), int(values["Y"]))
+        self.width, self.height = int(values["WIDTH"]), int(values["HEIGHT"])
+        return self.origin + (self.width, self.height)
+
+    def window_states(self):
+        """The _NET_WM_STATE atoms of the window, e.g. _NET_WM_STATE_ABOVE."""
+        shown = subprocess.run(
+            ["xprop", "-id", self.window_id(), "_NET_WM_STATE"],
+            env=self.environment, check=True, capture_output=True, text=True, timeout=10,
+        )
+        return shown.stdout
 
     def toggle(self, name):
         return self.at(CONTROL_X + TOGGLES.index(name) * TOGGLE_STEP + 10, ROWS["options"])
@@ -197,8 +225,8 @@ class Viewer:
         return self.at(round(start + (end - start) * position), ROWS[row])
 
     def open_panel(self):
-        self.move("show settings panel", self.width - 5, 5)
-        self.move("pointer into panel", self.panel_x() + 60, MARGIN + 20)
+        self.move("show settings panel", self.origin[0] + self.width - 5, self.origin[1] + 5)
+        self.move("pointer into panel", *self.at(60, 20))
 
     def screenshot(self, path, crop=None):
         subprocess.run(["import", "-window", "root", path], env=self.environment, check=True, timeout=20)

@@ -42,10 +42,14 @@ class Session:
         self.viewer = None
         self.last_shot = None
 
-    def start(self, arguments, config_text=None):
+    def start(self, arguments, config_text=None, keep_config=False):
+        """Starts the viewer with the given config.toml, with the stored one, or without one."""
+        stored = self.config_home / "pixelview" / "config.toml"
         if config_text is not None:
-            (self.config_home / "pixelview").mkdir(parents=True, exist_ok=True)
-            (self.config_home / "pixelview" / "config.toml").write_text(config_text, encoding="utf-8")
+            stored.parent.mkdir(parents=True, exist_ok=True)
+            stored.write_text(config_text, encoding="utf-8")
+        elif not keep_config and stored.exists():
+            stored.unlink()
         self.viewer = drive.Viewer(self.options.binary, arguments, self.options.display, str(self.config_home))
         return self.viewer
 
@@ -197,6 +201,11 @@ def panel_part(session):
     time.sleep(0.4)
     session.expect(not viewer.alive(), "Escape did not quit")
     viewer.close()
+
+
+def view_and_panel_part(session):
+    view_part(session)
+    panel_part(session)
 
 
 def slideshow_part(session):
@@ -373,6 +382,174 @@ def save_part(session):
     viewer.close()
 
 
+def is_red(pixel):
+    return pixel[0] > 200 and pixel[1] < 60 and pixel[2] < 60
+
+
+def zoom_part(session):
+    """Zooming keeps the point under the pointer or in the window centre and has no upper limit."""
+    viewer = session.start([str(IMAGES / "photo-320x240.png")])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.3)
+    # Fitted, the image is 1440 x 1080 at x 240; the red block ends at the screen point (420, 180).
+    viewer.move("pointer to the block corner", 420, 180)
+    shot = session.shot("zoom-before")
+    session.expect(is_red(shot.getpixel((414, 174))) and not is_red(shot.getpixel((426, 186))), "the block corner is not at (420, 180)")
+    for index in range(3):
+        viewer.wheel("wheel up at the block corner {}".format(index + 1), True)
+    shot = session.shot("zoom-pointer")
+    session.expect(is_red(shot.getpixel((414, 174))) and not is_red(shot.getpixel((426, 186))), "the point under the pointer moved while zooming")
+    session.expect(is_red(shot.getpixel((100, 20))), "the wheel did not zoom in")
+    viewer.key("key C (zoom)", "c")
+    viewer.key("key + (centre)", "plus")
+    # One step is 2^(1/3); the corner moves from (420, 180) away from the centre (960, 540) to (279.6, 86.4).
+    shot = session.shot("zoom-centre")
+    session.expect(is_red(shot.getpixel((273, 80))) and not is_red(shot.getpixel((286, 93))), "the window centre moved while zooming with the key")
+    viewer.move("pointer to the image centre", 960, 540)
+    viewer.step("wheel up 60 times", "click", "--repeat", "60", "--delay", "15", "4", settle=1.5)
+    shot = session.shot("zoom-pixel")
+    # A pixel as wide as the window leaves room for one edge at most in a row and in a column.
+    row = shot.crop((0, 540, shot.width, 541)).getcolors(16) or []
+    column = shot.crop((960, 0, 961, shot.height)).getcolors(16) or []
+    session.expect(1 <= len(row) <= 2 and 1 <= len(column) <= 2, "a pixel is smaller than the window at the largest zoom")
+    viewer.wheel("wheel up at the largest zoom", True)
+    session.expect(same(shot, session.shot("zoom-pixel-2")), "the largest zoom is not a limit")
+    viewer.step("wheel down 120 times", "click", "--repeat", "120", "--delay", "15", "5", settle=2.5)
+    session.expect(viewer.alive(), "the viewer closed while zooming out")
+    session.shot("zoom-smallest")
+    viewer.close()
+
+
+def alpha_part(session):
+    """Transparent pixels show the chosen background; opaque pixels show the image."""
+    expected = {
+        "black": [(0, 0, 0)],
+        "gray": [(128, 128, 128)],
+        "white": [(255, 255, 255)],
+        "checkerboard": [(0x99, 0x99, 0x99), (0x66, 0x66, 0x66)],
+    }
+    for name, colours in expected.items():
+        config = 'sort_by = "name"\n[window]\nfullscreen = true\nbackground = "{}"\n'.format(name)
+        viewer = session.start([str(IMAGES / "png-alpha.png")], config)
+        viewer.wait_event("image", timeout=20.0)
+        time.sleep(0.3)
+        shot = session.shot("alpha-" + name)
+        # Fitted, the image is 1440 x 1080 at x 240; its first column has alpha 0, its marks are opaque.
+        session.expect(shot.getpixel((242, 540)) in colours, "{}: a transparent pixel shows {}".format(name, shot.getpixel((242, 540))))
+        session.expect(is_red(shot.getpixel((300, 60))), "{}: an opaque pixel shows {}".format(name, shot.getpixel((300, 60))))
+        viewer.close()
+
+
+def state_part(session):
+    """The window state is stored on quit and used at the next start."""
+    viewer = session.start([str(session.folder / "a-photo-320x240.png")])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.4)
+    session.expect("_NET_WM_STATE_FULLSCREEN" in viewer.window_states(), "without a stored state the window is not fullscreen")
+    viewer.key("key F11 (state)", "F11")
+    time.sleep(0.6)
+    geometry = viewer.sync_geometry()
+    session.expect("_NET_WM_STATE_FULLSCREEN" not in viewer.window_states(), "F11 did not leave fullscreen mode")
+    viewer.open_panel()
+    viewer.click_at("toggle always_on_top (window mode)", *viewer.toggle("always_on_top"))
+    time.sleep(0.3)
+    session.expect("_NET_WM_STATE_ABOVE" in viewer.window_states(), "Always on Top did not put the window above")
+    viewer.click_at("background gray (state)", *viewer.background("gray"))
+    edge = viewer.at(0, 200)
+    viewer.drag("drag the panel edge", edge[0], edge[1], edge[0] - 60, edge[1], moves=6)
+    width = session.config()["window"]["panel_width"]
+    session.expect(width == drive.PANEL_WIDTH + 60, "the panel is {} wide after dragging its edge by 60".format(width))
+    session.shot("panel-wide")
+    viewer.key("key Escape (state)", "Escape")
+    time.sleep(0.4)
+    viewer.close()
+    stored = session.config()["window"]
+    session.expect(stored["fullscreen"] is False, "fullscreen is stored as on after F11")
+    size = (stored.get("width"), stored.get("height"))
+    session.expect(size == geometry[2:], "stored size {}, the window was {}".format(size, geometry[2:]))
+
+    viewer = session.start([], keep_config=True)
+    session.expect(viewer.wait_event("window", timeout=5.0) is not None, "no window at the second start")
+    time.sleep(0.6)
+    again = viewer.sync_geometry()
+    states = viewer.window_states()
+    session.expect("_NET_WM_STATE_FULLSCREEN" not in states, "the stored window mode was not used")
+    session.expect("_NET_WM_STATE_ABOVE" in states, "the stored Always on Top was not used")
+    session.expect(again == geometry, "the window is at {}, stored was {}".format(again, geometry))
+    shot = session.shot("state-restored")
+    inside = shot.getpixel((again[0] + again[2] // 2, again[1] + again[3] // 2))
+    session.expect(inside == (128, 128, 128), "the stored background was not used: {}".format(inside))
+    viewer.close()
+
+
+def image_events(viewer, seen):
+    return [fields for kind, fields in viewer.events[seen:] if kind == "image"]
+
+
+def slideshow_rules_part(session):
+    """Animations play once completely, Repeat off stops at the last image, Shuffle shows each image once."""
+    folder = session.work / "show"
+    folder.mkdir()
+    shutil.copy(IMAGES / "photo-320x240.png", folder / "a.png")
+    shutil.copy(IMAGES / "gif-animated.gif", folder / "b.gif")
+    shutil.copy(IMAGES / "png-opaque.png", folder / "c.png")
+    run_ms = 1800
+    template = 'sort_by = "name"\n[window]\nfullscreen = true\n[slideshow]\ninterval_ms = {}\nshuffle = {}\nrepeat = {}\n'
+    for interval, held_ms in ((300, run_ms), (2500, 2500)):
+        viewer = session.start([str(folder / "a.png")], template.format(interval, "false", "false"))
+        viewer.wait_event("image", timeout=20.0)
+        time.sleep(0.3)
+        seen = len(viewer.events)
+        viewer.key("key S (animation, interval {} ms)".format(interval), "s")
+        time.sleep((interval + held_ms) / 1000 + 1.5)
+        shown = image_events(viewer, seen)
+        session.expect(len(shown) == 2, "interval {} ms, Repeat off: {} images after the first, expected 2".format(interval, len(shown)))
+        if len(shown) == 2:
+            held = (int(shown[1]["t_ns"]) - int(shown[0]["t_ns"])) / 1e6
+            print("animation of {} ms at interval {} ms was shown for {:.0f} ms".format(run_ms, interval, held), flush=True)
+            session.expect(held_ms - 20 <= held <= held_ms + 150, "the animation was shown for {:.0f} ms, expected {}".format(held, held_ms))
+        shot = session.shot("slideshow-last")
+        session.expect(is_red(shot.getpixel((300, 60))), "the last image is not kept after the slideshow stopped")
+        viewer.close()
+
+    sizes = ["60x80", "80x60", "120x160", "160x120", "240x320", "320x240"]
+    folder = session.work / "shuffle"
+    folder.mkdir()
+    for index, size in enumerate(sizes):
+        shutil.copy(IMAGES / "photo-{}.jpg".format(size), folder / "{}.jpg".format(index))
+    orders = []
+    for _ in range(3):
+        viewer = session.start([str(folder / "0.jpg")], template.format(150, "true", "false"))
+        viewer.wait_event("image", timeout=20.0)
+        time.sleep(0.3)
+        seen = len(viewer.events)
+        viewer.key("key S (shuffle)", "s")
+        time.sleep(1.8)
+        order = ["{}x{}".format(fields["width"], fields["height"]) for fields in image_events(viewer, seen)]
+        session.expect(sorted(order) == sorted(sizes[1:]), "Shuffle showed {}, expected each other image once".format(order))
+        orders.append(order)
+        viewer.close()
+    session.expect(any(order != sizes[1:] for order in orders), "Shuffle showed the sorted order three times")
+
+    viewer = session.start([str(folder / "0.jpg")], template.format(2000, "false", "true"))
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.3)
+    viewer.open_panel()
+    viewer.key("key S (interval change)", "s")
+    viewer.drag("slider interval in the slideshow", *viewer.slider("interval", 0.7), *viewer.slider("interval", 0.0), moves=6)
+    seen = len(viewer.events)
+    time.sleep(1.5)
+    count = len(image_events(viewer, seen))
+    session.expect(count >= 8, "{} images in 1.5 s after the interval went to 0.1 s".format(count))
+    viewer.click_at("number field (typing)", *viewer.interval_field())
+    viewer.click_at("picker seconds field", *viewer.picker(2, "value"))
+    viewer.step("type 12", "type", "12")
+    viewer.click_at("picker OK (typed)", *viewer.picker_ok())
+    interval = session.config()["slideshow"]["interval_ms"]
+    session.expect(interval == 12_100, "typing 12 seconds beside 100 milliseconds gave {} ms".format(interval))
+    viewer.close()
+
+
 def report(session, steps, refresh, out):
     frame_ms = 1000.0 / refresh
     lines = [["input", "redraw_ms", "worst_redraw_ms", "end_to_end_ms", "slow"]]
@@ -407,17 +584,17 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--shots")
     parser.add_argument("--refresh", type=float, default=60.0)
+    parser.add_argument("--only", action="append", help="run only this part, e.g. zoom (may be given several times)")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         session = Session(options, work)
         steps = []
+        parts = (view_and_panel_part, slideshow_part, animation_part, failed_part, save_part, zoom_part, alpha_part,
+                 slideshow_rules_part, state_part, dialog_part)
         try:
-            view_part(session)
-            panel_part(session)
-            steps += session.viewer.steps
-            slideshow_part(session)
-            steps += session.viewer.steps
-            for part in (animation_part, failed_part, save_part, dialog_part):
+            for part in parts:
+                if options.only and part.__name__.removesuffix("_part") not in options.only:
+                    continue
                 part(session)
                 steps += session.viewer.steps
         finally:
