@@ -1,0 +1,28 @@
+[package]
+name = "pixelview"
+version = "0.1.0"
+edition = "2024"
+description = "A native image viewer for Linux that draws on the CPU"
+license = "MIT"
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico", "avif", "avif-native"] }
+winit = { version = "0.30.13", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "rwh_06"] }
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+fontdue = "0.9.5"
+toml = "1.2"
+serde = { version = "1", features = ["derive"] }
+fastrand = "2.5"
+mp4parse = "0.17"
+dav1d = "0.11.1"
+little_exif = "0.6.23"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 3
