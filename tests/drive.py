@@ -54,7 +54,8 @@ def parse(line):
 
 
 class Viewer:
-    def __init__(self, binary, arguments, display, config_home, width=1920, height=1080, timing=True):
+    def __init__(self, binary, arguments, display, config_home, width=1920, height=1080, timing=True, viewer_environment=None):
+        """`viewer_environment` is set for the viewer only, not for xdotool and the screenshot tool."""
         self.environment = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=config_home)
         self.width = width
         self.height = height
@@ -65,7 +66,7 @@ class Viewer:
         options = ["--timing"] if timing else []
         self.process = subprocess.Popen(
             [binary, *options, *arguments],
-            env=self.environment,
+            env=dict(self.environment, **(viewer_environment or {})),
             stderr=subprocess.PIPE,
             text=True,
         )

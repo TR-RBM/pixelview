@@ -81,3 +81,15 @@
             // frame is allocated once and at its final size.
 ```
 
+## refid: 184
+
+```text
+/// Only an image that is on the screen is moved, never one that is still loading.
+```
+
+## refid: 185
+
+```text
+// A listing read before a file was moved to the trash still names that file.
+```
+

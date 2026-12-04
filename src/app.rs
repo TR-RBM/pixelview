@@ -23,6 +23,7 @@ use crate::startup::Gate;
 use crate::text::Text;
 use crate::timing::Timing;
 use crate::tone::Adjust;
+use crate::trash;
 use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, Picker, Slider, Toggle, Values};
 
 /// refid: 1
@@ -45,6 +46,7 @@ pub enum Message {
     TooLarge { job: u64, width: u32, height: u32, bytes: u64 },
     Folder { folder: PathBuf, entries: Vec<Entry> },
     Saved { path: PathBuf, result: Result<Saved, String> },
+    Trashed { path: PathBuf, result: Result<(), String> },
 }
 
 /// refid: 5
@@ -228,6 +230,9 @@ pub struct App {
     settle: bool,
     entries: Vec<Entry>,
     folder: Option<PathBuf>,
+    listing: bool,
+    trashing: bool,
+    trashed: Vec<PathBuf>,
     slideshow: Option<Slideshow>,
     report_image: bool,
 
@@ -271,6 +276,9 @@ impl App {
             settle: false,
             entries: Vec::new(),
             folder: None,
+            listing: false,
+            trashing: false,
+            trashed: Vec::new(),
             slideshow: None,
             report_image: false,
             pointer: None,
@@ -424,6 +432,7 @@ impl App {
         let Some(folder) = path.parent().map(Path::to_path_buf) else { return };
         self.folder = Some(folder.clone());
         self.entries.clear();
+        self.listing = true;
         let outbox = self.outbox.clone();
         std::thread::spawn(move || {
             let entries = loader::list_folder(&folder);
@@ -714,6 +723,64 @@ impl App {
             let result = save::save(&SaveRequest { path: &path, file_orient, view_orient, adjust });
             outbox.send(Message::Saved { path, result });
         });
+    }
+
+    /// refid: 184
+    fn trash(&mut self) {
+        if self.trashing || self.pending_path.is_some() {
+            return;
+        }
+        let Some(path) = self.image().map(|image| image.path.clone()) else { return };
+        self.trashing = true;
+        let outbox = self.outbox.clone();
+        std::thread::spawn(move || {
+            let result = trash::move_to_trash(&path);
+            outbox.send(Message::Trashed { path, result });
+        });
+    }
+
+    fn trashed(&mut self, path: PathBuf) {
+        let shown = self.current_path().as_ref() == Some(&path);
+        let next = if shown {
+            self.direction = 1;
+            self.neighbour(1).filter(|next| *next != path)
+        } else {
+            None
+        };
+        self.entries.retain(|entry| entry.path != path);
+        if let Some(slideshow) = &mut self.slideshow {
+            if let Some(index) = slideshow.order.iter().position(|entry| *entry == path) {
+                slideshow.order.remove(index);
+                if index < slideshow.position {
+                    slideshow.position -= 1;
+                }
+            }
+        }
+        self.kept.take_if(|kept| kept.path == path);
+        self.preload.take_if(|preload| preload.job.path == path);
+        if self.listing {
+            self.trashed.push(path);
+        }
+        self.notify("Moved to trash".into());
+        if !shown {
+            return;
+        }
+        match next {
+            Some(next) => {
+                self.open(&next, false);
+                if let Some(slideshow) = &mut self.slideshow {
+                    slideshow.shown_at = Instant::now();
+                }
+            }
+            None => {
+                self.set_slideshow(false);
+                self.job = None;
+                self.preload = None;
+                self.content = Content::Empty;
+                self.set_title();
+                self.redraw_all = true;
+            }
+        }
     }
 
     fn toggle(&mut self, toggle: Toggle) {
@@ -1038,6 +1105,7 @@ impl App {
             Key::Named(NamedKey::ArrowRight) => self.switch(1),
             Key::Named(NamedKey::ArrowLeft) => self.switch(-1),
             Key::Named(NamedKey::Space) => self.toggle_pause(),
+            Key::Named(NamedKey::Delete) => self.trash(),
             Key::Character(text) => match text.to_lowercase().as_str() {
                 "," => self.step_frame(-1),
                 "." => self.step_frame(1),
@@ -1133,6 +1201,10 @@ impl App {
                 }
                 Message::Folder { folder, mut entries } => {
                     if self.folder.as_ref() == Some(&folder) {
+                        // refid: 185
+                        entries.retain(|entry| !self.trashed.contains(&entry.path));
+                        self.trashed.clear();
+                        self.listing = false;
                         loader::sort_entries(&mut entries, self.config.sort_by);
                         self.entries = entries;
                         self.preload_next();
@@ -1157,6 +1229,13 @@ impl App {
                         self.notify("Saved".into());
                     }
                     Err(reason) => self.notify(reason),
+                    }
+                }
+                Message::Trashed { path, result } => {
+                    self.trashing = false;
+                    match result {
+                        Ok(()) => self.trashed(path),
+                        Err(reason) => self.notify(format!("Not moved to trash: {reason}")),
                     }
                 }
             }
@@ -1480,7 +1559,7 @@ impl ApplicationHandler for App {
         let mut wake = self.tick(Instant::now());
         if self.redraw_all || self.redraw_overlays {
             self.redraw();
-        } else {
+        } else if !self.trashing {
             self.timing.forget_input();
         }
         if let Some(gate) = &self.gate {

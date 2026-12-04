@@ -29,6 +29,7 @@ pixelview FILE
 | S | Start or stop the slideshow |
 | Space | Pause or continue the slideshow or an animation |
 | , and . | Previous or next frame of an animation |
+| Delete | Move the image to the trash and show the next image (needs Thunar and gio) |
 | F11 | Fullscreen |
 | Escape | Quit |
 

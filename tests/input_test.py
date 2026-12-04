@@ -4,6 +4,7 @@ Usage: python3 tests/input_test.py BINARY DISPLAY [--out FILE.tsv] [--shots DIR]
 
 The display must be a test display (Xvfb with a window manager), not a desktop someone works on.
 The script copies the images it works on to a temporary folder, so that Save changes no test image.
+The viewer gets its own data folder (XDG_DATA_HOME), so that Delete fills no trash but the one of the test.
 
 Two times are written for each input: redraw_ms runs from the arrival of the event in the viewer to
 the frame handed to the display server, end_to_end_ms from just before xdotool is started to the
@@ -12,6 +13,7 @@ same moment. An input is reported as slow when redraw_ms is longer than one fram
 
 import argparse
 import csv
+import os
 import shutil
 import sys
 import tempfile
@@ -39,10 +41,11 @@ class Session:
             shutil.copy(IMAGES / name, self.folder / "{}-{}".format("acdef"[index], name))
         self.config_home = self.work / "config"
         self.problems = []
+        self.steps = []
         self.viewer = None
         self.last_shot = None
 
-    def start(self, arguments, config_text=None, keep_config=False):
+    def start(self, arguments, config_text=None, keep_config=False, viewer_environment=None):
         """Starts the viewer with the given config.toml, with the stored one, or without one."""
         stored = self.config_home / "pixelview" / "config.toml"
         if config_text is not None:
@@ -50,8 +53,17 @@ class Session:
             stored.write_text(config_text, encoding="utf-8")
         elif not keep_config and stored.exists():
             stored.unlink()
-        self.viewer = drive.Viewer(self.options.binary, arguments, self.options.display, str(self.config_home))
+        self.collect_steps()
+        environment = dict({"XDG_DATA_HOME": str(self.work / "data")}, **(viewer_environment or {}))
+        self.viewer = drive.Viewer(self.options.binary, arguments, self.options.display, str(self.config_home),
+                                   viewer_environment=environment)
         return self.viewer
+
+    def collect_steps(self):
+        """Keeps the measured inputs of the viewer that is replaced or closed."""
+        if self.viewer:
+            self.steps += self.viewer.steps
+            self.viewer.steps = []
 
     def config(self):
         with open(self.config_home / "pixelview" / "config.toml", "rb") as source:
@@ -555,6 +567,99 @@ def slideshow_rules_part(session):
     viewer.close()
 
 
+def trash_part(session):
+    """Delete moves the shown image to the trash and shows the next image; without Thunar the image stays."""
+    # gio uses the trash in XDG_DATA_HOME only for files on the file system of the home folder.
+    base = Path(__file__).resolve().parent.parent / "target"
+    base.mkdir(exist_ok=True)
+    if os.stat(base).st_dev != os.stat(Path.home()).st_dev:
+        session.expect(False, "trash: {} is not on the file system of the home folder, not tested".format(base))
+        return
+    work = Path(tempfile.mkdtemp(prefix="input-test-trash-", dir=base))
+    try:
+        trash_steps(session, work)
+    finally:
+        if session.viewer:
+            session.viewer.close()
+        shutil.rmtree(work)
+
+
+def fill(folder):
+    folder.mkdir(exist_ok=True)
+    sizes = {"a.png": "320x240", "b.jpg": "240x320", "c.jpg": "160x120"}
+    for name, size in sizes.items():
+        shutil.copy(IMAGES / "photo-{}.{}".format(size, name.split(".")[1]), folder / name)
+    return sizes
+
+
+def trash_steps(session, work):
+    folder, data = work / "ä images", work / "data"
+    sizes = fill(folder)
+    trashed = data / "Trash" / "files"
+    environment = {"XDG_DATA_HOME": str(data)}
+
+    def press(name, key, expected):
+        """Presses a key and checks which image is drawn next; `expected` is a file name or None."""
+        seen = len(session.viewer.events)
+        record = session.viewer.step(name, "key", key, settle=0.5)
+        shown = ["{}x{}".format(fields["width"], fields["height"]) for fields in image_events(session.viewer, seen)]
+        wanted = [sizes[expected]] if expected else []
+        session.expect(shown == wanted, "{}: drew {}, expected {}".format(name, shown, wanted))
+        return record
+
+    viewer = session.start([str(folder / "a.png")], viewer_environment=environment)
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.4)
+    press("key Delete (first image)", "Delete", "b.jpg")
+    session.expect(not (folder / "a.png").exists(), "Delete left a.png in the folder")
+    session.expect((trashed / "a.png").exists(), "a.png is not in the trash")
+    info = data / "Trash" / "info" / "a.png.trashinfo"
+    session.expect(info.exists() and "/a.png" in info.read_text(encoding="utf-8"), "the trash has no entry with the path of a.png")
+    session.shot("trash-moved")
+    press("key Left (after Delete)", "Left", "c.jpg")
+    press("key Delete (last image)", "Delete", "b.jpg")
+    session.expect((trashed / "c.jpg").exists(), "c.jpg is not in the trash")
+    press("key Right (one image left)", "Right", None)
+    press("key Delete (only image)", "Delete", None)
+    session.expect((trashed / "b.jpg").exists(), "b.jpg is not in the trash")
+    session.expect(not any(folder.iterdir()), "the folder is not empty: {}".format(sorted(folder.iterdir())))
+    session.expect(viewer.alive(), "the viewer closed after the only image was moved to the trash")
+    time.sleep(3.5)
+    session.expect(session.shot("trash-empty").getbbox() is None, "the window is not empty after the only image was moved to the trash")
+    press("key Delete (empty window)", "Delete", None)
+    viewer.close()
+
+    fill(folder)
+    template = 'sort_by = "name"\n[window]\nfullscreen = true\n[slideshow]\ninterval_ms = 1500\nshuffle = false\nrepeat = true\n'
+    viewer = session.start([str(folder / "a.png")], template, viewer_environment=environment)
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.3)
+    viewer.key("key S (trash)", "s")
+    seen = len(viewer.events)
+    press("key Delete (slideshow)", "Delete", "b.jpg")
+    session.expect((trashed / "a.2.png").exists() or len(list(trashed.glob("a*.png"))) == 2, "the second a.png is not in the trash")
+    time.sleep(3.6)
+    shown = ["{}x{}".format(fields["width"], fields["height"]) for fields in image_events(viewer, seen)]
+    wanted = [sizes[name] for name in ("b.jpg", "c.jpg", "b.jpg")]
+    session.expect(shown == wanted, "the slideshow after Delete showed {}, expected {}".format(shown, wanted))
+    viewer.close()
+
+    fill(folder)
+    tools = work / "tools"
+    tools.mkdir()
+    os.symlink(shutil.which("gio"), tools / "gio")
+    before = sorted(path.name for path in trashed.iterdir())
+    viewer = session.start([str(folder / "a.png")], viewer_environment=dict(environment, PATH=str(tools)))
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.4)
+    clean = session.shot("trash-before-refusal")
+    press("key Delete (without Thunar)", "Delete", None)
+    session.expect((folder / "a.png").exists(), "without Thunar a.png left the folder")
+    session.expect(sorted(path.name for path in trashed.iterdir()) == before, "without Thunar the trash changed")
+    session.expect(not same(clean, session.shot("trash-refused")), "without Thunar no message is shown")
+    viewer.close()
+
+
 def report(session, steps, refresh, out):
     frame_ms = 1000.0 / refresh
     lines = [["input", "redraw_ms", "worst_redraw_ms", "end_to_end_ms", "slow"]]
@@ -593,19 +698,18 @@ def main():
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         session = Session(options, work)
-        steps = []
         parts = (view_and_panel_part, slideshow_part, animation_part, failed_part, save_part, zoom_part, alpha_part,
-                 slideshow_rules_part, state_part, dialog_part)
+                 slideshow_rules_part, state_part, trash_part, dialog_part)
         try:
             for part in parts:
                 if options.only and part.__name__.removesuffix("_part") not in options.only:
                     continue
                 part(session)
-                steps += session.viewer.steps
         finally:
             if session.viewer:
                 session.viewer.close()
-        report(session, steps, options.refresh, options.out)
+            session.collect_steps()
+        report(session, session.steps, options.refresh, options.out)
     return 1 if session.problems else 0
 
 

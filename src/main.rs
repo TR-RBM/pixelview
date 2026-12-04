@@ -20,6 +20,7 @@ mod save_webp;
 mod text;
 mod timing;
 mod tone;
+mod trash;
 mod ui;
 
 use std::path::PathBuf;
