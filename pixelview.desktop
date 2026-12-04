@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=pixelview
+GenericName=Image Viewer
+Comment=View images
+Exec=pixelview %f
+Terminal=false
+Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
+MimeType=image/jpeg;image/png;image/gif;image/webp;image/bmp;image/x-bmp;image/tiff;image/avif;image/vnd.microsoft.icon;image/x-icon;
+StartupWMClass=pixelview

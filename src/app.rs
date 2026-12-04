@@ -26,6 +26,8 @@ use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, Picker, Slider,
 
 /// refid: 11
 const MEMORY_LIMIT: u64 = 1_000_000_000;
+/// refid: 65
+const NEIGHBOUR_BUDGET: u64 = 256_000_000;
 /// refid: 12
 const ZOOM_STEP: f64 = 1.259_921_049_894_873_2;
 const HOT_CORNER: f64 = 48.0;
@@ -62,6 +64,7 @@ impl Outbox {
 struct Job {
     id: u64,
     path: PathBuf,
+    limit: u64,
     cancel: Arc<AtomicBool>,
 }
 
@@ -71,13 +74,13 @@ impl Drop for Job {
     }
 }
 
-fn run_job(id: u64, path: PathBuf, approved: bool, cancel: Arc<AtomicBool>, outbox: Outbox) {
+fn run_job(id: u64, path: PathBuf, limit: u64, cancel: Arc<AtomicBool>, outbox: Outbox) {
     let probe = match loader::probe(&path) {
         Ok(probe) => probe,
         Err(reason) => return outbox.send(Message::Failed { job: id, reason }),
     };
     let too_large = |bytes| Message::TooLarge { job: id, width: probe.width, height: probe.height, bytes };
-    if !approved && probe.decoded_bytes() > MEMORY_LIMIT {
+    if probe.decoded_bytes() > limit {
         return outbox.send(too_large(probe.decoded_bytes()));
     }
     let mut total = 0u64;
@@ -87,7 +90,7 @@ fn run_job(id: u64, path: PathBuf, approved: bool, cancel: Arc<AtomicBool>, outb
             return false;
         }
         total += frame.bytes() as u64;
-        if !approved && total > MEMORY_LIMIT {
+        if total > limit {
             over_limit = true;
             return false;
         }
@@ -142,6 +145,19 @@ impl Image {
 
     fn animated(&self) -> bool {
         self.frames.len() > 1
+    }
+
+    fn bytes(&self) -> u64 {
+        self.frames.iter().map(|frame| frame.bytes() as u64).sum()
+    }
+
+    fn reset_view(&mut self) {
+        self.orient = self.file_orient;
+        self.set_adjust(Adjust::default());
+        self.current = 0;
+        self.playing = true;
+        self.next_frame_at = None;
+        self.played_once = false;
     }
 
     fn set_adjust(&mut self, adjust: Adjust) {
@@ -203,6 +219,9 @@ pub struct App {
     next_job: u64,
     pending_path: Option<PathBuf>,
     preload: Option<Preload>,
+    kept: Option<Image>,
+    direction: isize,
+    settle: bool,
     entries: Vec<Entry>,
     folder: Option<PathBuf>,
     slideshow: Option<Slideshow>,
@@ -243,6 +262,9 @@ impl App {
             next_job: 1,
             pending_path: None,
             preload: None,
+            kept: None,
+            direction: 1,
+            settle: false,
             entries: Vec::new(),
             folder: None,
             slideshow: None,
@@ -265,18 +287,24 @@ impl App {
         }
     }
 
-    fn start_job(&mut self, path: &Path, approved: bool) -> Job {
+    fn start_job(&mut self, path: &Path, limit: u64) -> Job {
         let id = self.next_job;
         self.next_job += 1;
         let cancel = Arc::new(AtomicBool::new(false));
         let (thread_path, thread_cancel, outbox) = (path.to_path_buf(), cancel.clone(), self.outbox.clone());
-        std::thread::spawn(move || run_job(id, thread_path, approved, thread_cancel, outbox));
-        Job { id, path: path.to_path_buf(), cancel }
+        std::thread::spawn(move || run_job(id, thread_path, limit, thread_cancel, outbox));
+        Job { id, path: path.to_path_buf(), limit, cancel }
     }
 
     /// refid: 15
     pub fn open(&mut self, path: &Path, approved: bool) {
         self.dialog = None;
+        if let Some(kept) = self.kept.take_if(|kept| kept.path == path) {
+            self.job = None;
+            self.pending_path = None;
+            self.install(kept);
+            return;
+        }
         if let Some(preload) = self.preload.take_if(|preload| preload.job.path == path) {
             if let Some(image) = preload.image {
                 self.job = (!preload.done).then_some(preload.job);
@@ -294,7 +322,7 @@ impl App {
         }
         self.preload = None;
         self.pending_path = Some(path.to_path_buf());
-        self.job = Some(self.start_job(path, approved));
+        self.job = Some(self.start_job(path, if approved { u64::MAX } else { MEMORY_LIMIT }));
     }
 
     fn window_size(&self) -> (u32, u32) {
@@ -321,7 +349,14 @@ impl App {
 
     fn install(&mut self, image: Image) {
         let path = image.path.clone();
-        self.content = Content::Image(image);
+        if let Content::Image(mut left) = std::mem::replace(&mut self.content, Content::Image(image)) {
+            self.kept = None;
+            if !left.loading && left.path != path && left.bytes() <= NEIGHBOUR_BUDGET {
+                left.reset_view();
+                self.kept = Some(left);
+            }
+        }
+        self.trim_neighbours();
         self.place_image();
         self.report_image = true;
         self.redraw_all = true;
@@ -332,10 +367,32 @@ impl App {
                 slideshow.position = position;
             }
         }
-        if self.folder.as_deref() != path.parent() {
-            self.list_folder(&path);
+        self.settle = true;
+    }
+
+    /// refid: 66
+    fn settle(&mut self) {
+        self.settle = false;
+        if let Some(path) = self.current_path() {
+            if self.folder.as_deref() != path.parent() {
+                self.list_folder(&path);
+            }
         }
         self.preload_next();
+    }
+
+    fn trim_neighbours(&mut self) {
+        let ahead = self.preload.as_ref().and_then(|preload| preload.image.as_ref()).map_or(0, Image::bytes);
+        if self.kept.as_ref().is_some_and(|kept| kept.bytes() + ahead > NEIGHBOUR_BUDGET) {
+            self.kept = None;
+        }
+    }
+
+    fn browse_next(&self) -> Option<PathBuf> {
+        let current = self.current_path()?;
+        let position = self.entries.iter().position(|entry| entry.path == current)?;
+        let next = (position as isize + self.direction).rem_euclid(self.entries.len() as isize) as usize;
+        Some(self.entries[next].path.clone())
     }
 
     fn set_title(&self) {
@@ -408,6 +465,7 @@ impl App {
     }
 
     fn switch(&mut self, offset: isize) {
+        self.direction = offset.signum();
         if let Some(path) = self.neighbour(offset) {
             if Some(&path) != self.current_path().as_ref() {
                 self.open(&path, false);
@@ -482,11 +540,15 @@ impl App {
     }
 
     fn preload_next(&mut self) {
-        let Some(next) = self.slideshow_next() else { return };
-        if self.current_path().as_ref() == Some(&next) || self.preload.as_ref().is_some_and(|preload| preload.job.path == next) {
+        let (next, limit) = if self.slideshow.is_some() { (self.slideshow_next(), MEMORY_LIMIT) } else { (self.browse_next(), NEIGHBOUR_BUDGET) };
+        let Some(next) = next else { return };
+        if self.current_path().as_ref() == Some(&next)
+            || self.preload.as_ref().is_some_and(|preload| preload.job.path == next)
+            || self.kept.as_ref().is_some_and(|kept| kept.path == next)
+        {
             return;
         }
-        let job = self.start_job(&next, false);
+        let job = self.start_job(&next, limit);
         self.preload = Some(Preload { job, image: None, done: false, failed: false });
     }
 
@@ -567,10 +629,23 @@ impl App {
 
     fn set_fullscreen(&mut self, on: bool) {
         self.config.window.fullscreen = on;
+        if on {
+            self.apply_window_level();
+        }
         if let Some(graphics) = &self.graphics {
             graphics.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
         }
+        if !on {
+            self.apply_window_level();
+        }
         self.redraw_overlays = true;
+    }
+
+    /// refid: 67
+    fn apply_window_level(&self) {
+        if let Some(graphics) = &self.graphics {
+            graphics.window.set_window_level(window_level(&self.config.window));
+        }
     }
 
     fn set_adjust(&mut self, change: impl FnOnce(&mut Adjust)) {
@@ -633,10 +708,7 @@ impl App {
         match toggle {
             Toggle::AlwaysOnTop => {
                 self.config.window.always_on_top = !self.config.window.always_on_top;
-                if let Some(graphics) = &self.graphics {
-                    let level = if self.config.window.always_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
-                    graphics.window.set_window_level(level);
-                }
+                self.apply_window_level();
             }
             Toggle::Slideshow => self.set_slideshow(self.slideshow.is_none()),
             Toggle::Shuffle => {
@@ -672,6 +744,10 @@ impl App {
         self.config.sort_by = sort_by;
         loader::sort_entries(&mut self.entries, sort_by);
         self.rebuild_slideshow_order();
+        if self.slideshow.is_none() {
+            self.preload = None;
+            self.preload_next();
+        }
         self.store_config();
     }
 
@@ -981,6 +1057,7 @@ impl App {
                             Some(image) => image.frames.push(frame),
                             None => preload.image = Some(Image::new(preload.job.path.clone(), orient, frame)),
                         }
+                        self.trim_neighbours();
                     } else if self.job.as_ref().is_some_and(|current| current.id == job) {
                         if let Some(path) = self.pending_path.take() {
                             self.install(Image::new(path, orient, frame));
@@ -1025,6 +1102,11 @@ impl App {
                     if let Some(preload) = self.preload.as_mut().filter(|preload| preload.job.id == job) {
                         preload.failed = true;
                     } else if let Some(current) = self.job.take_if(|current| current.id == job) {
+                        if current.limit < MEMORY_LIMIT {
+                            self.pending_path = Some(current.path.clone());
+                            self.job = Some(self.start_job(&current.path, MEMORY_LIMIT));
+                            continue;
+                        }
                         self.pending_path = None;
                         self.content = Content::Empty;
                         self.set_title();
@@ -1041,9 +1123,13 @@ impl App {
                     if self.folder.as_ref() == Some(&folder) {
                         loader::sort_entries(&mut entries, self.config.sort_by);
                         self.entries = entries;
+                        self.preload_next();
                     }
                 }
-                Message::Saved { path, result } => match result {
+                Message::Saved { path, result } => {
+                    self.kept.take_if(|kept| kept.path == path);
+                    self.preload.take_if(|preload| preload.job.path == path);
+                    match result {
                     Ok(Saved::Unchanged) => self.notify("No changes".into()),
                     Ok(Saved::OrientationTag) => {
                         if let Some(image) = self.image_mut().filter(|image| image.path == path) {
@@ -1054,12 +1140,13 @@ impl App {
                     Ok(Saved::Pixels) => {
                         if self.current_path().as_ref() == Some(&path) {
                             self.pending_path = Some(path.clone());
-                            self.job = Some(self.start_job(&path, true));
+                            self.job = Some(self.start_job(&path, u64::MAX));
                         }
                         self.notify("Saved".into());
                     }
                     Err(reason) => self.notify(reason),
-                },
+                    }
+                }
             }
         }
     }
@@ -1233,6 +1320,9 @@ impl App {
         };
         self.report_image = false;
         self.timing.drawn(reported);
+        if self.settle {
+            self.settle();
+        }
         if !self.fonts_warm {
             self.fonts_warm = true;
             std::thread::spawn(text::warm_up);
@@ -1256,6 +1346,10 @@ impl App {
     }
 }
 
+fn window_level(state: &crate::config::WindowState) -> WindowLevel {
+    if state.always_on_top && !state.fullscreen { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.graphics.is_some() {
@@ -1273,9 +1367,7 @@ impl ApplicationHandler for App {
         if state.fullscreen {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
         }
-        if state.always_on_top {
-            attributes = attributes.with_window_level(WindowLevel::AlwaysOnTop);
-        }
+        attributes = attributes.with_window_level(window_level(state));
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => {

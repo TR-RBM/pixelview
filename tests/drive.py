@@ -9,25 +9,38 @@ import subprocess
 import threading
 import time
 
+# The places of the controls, as src/ui.rs lays them out at the default panel width and scale 1.
+# x counts from the left edge of the panel, y from its top edge.
 PANEL_WIDTH = 236
 MARGIN = 8
-CONTROL_X = 122
-BUTTON_STEP = 21
+CONTROL_X = 128
+CONTENT_RIGHT = PANEL_WIDTH - 12
+TOGGLE_STEP = 21
+BUTTON_STEP = 25
 ROWS = {
-    "options": 44,
-    "actions": 72,
-    "sort": 100,
-    "reset": 136,
-    "brightness": 163,
-    "contrast": 191,
-    "effects": 228,
-    "interval": 291,
-    "interval_field": 316,
-    "transparency": 354,
+    "options": 48,
+    "actions": 78,
+    "sort": 108,
+    "reset": 150,
+    "brightness": 178,
+    "contrast": 206,
+    "effects": 242,
+    "interval": 310,
+    "interval_field": 336,
+    "transparency": 378,
 }
-SORT_CHOICE_STEP = 22
+TOGGLES = ("always_on_top", "slideshow", "shuffle", "repeat", "fullscreen")
+ACTIONS = ("fit", "rotate_left", "rotate_right", "save")
+BACKGROUNDS = ("black", "gray", "white", "checkerboard")
+SORT_CHOICES = ("name", "date_modified", "size", "type")
+SORT_CHOICE_HEIGHT = 24
 SLIDER_KNOB = 6
-PICKER_TOP = 331
+PICKER_COLUMN_X = 43
+PICKER_COLUMN_STEP = 51
+PICKER_UP_Y = 382
+PICKER_VALUE_Y = 404
+PICKER_DOWN_Y = 426
+PICKER_OK = (190, 452)
 
 
 def parse(line):
@@ -124,15 +137,48 @@ class Viewer:
     def panel_x(self):
         return self.width - MARGIN - PANEL_WIDTH
 
-    def button(self, row, index):
-        """Centre of the button `index` in a panel row."""
-        return (self.panel_x() + CONTROL_X + index * BUTTON_STEP + 10, MARGIN + ROWS[row])
+    def at(self, x, y):
+        """Window coordinates of a point given relative to the panel."""
+        return (self.panel_x() + x, MARGIN + y)
+
+    def toggle(self, name):
+        return self.at(CONTROL_X + TOGGLES.index(name) * TOGGLE_STEP + 10, ROWS["options"])
+
+    def action(self, name):
+        return self.at(CONTROL_X + ACTIONS.index(name) * BUTTON_STEP + 10, ROWS["actions"])
+
+    def background(self, name):
+        return self.at(CONTROL_X + BACKGROUNDS.index(name) * BUTTON_STEP + 10, ROWS["transparency"])
+
+    def invert(self):
+        return self.at(CONTROL_X + 10, ROWS["effects"])
+
+    def reset(self):
+        return self.at(CONTENT_RIGHT - 28, ROWS["reset"])
+
+    def sort_field(self):
+        return self.at(CONTROL_X + 40, ROWS["sort"])
+
+    def sort_choice(self, name):
+        y = ROWS["sort"] + SORT_CHOICE_HEIGHT * (SORT_CHOICES.index(name) + 1)
+        return self.at(CONTROL_X + 40, y)
+
+    def interval_field(self):
+        return self.at(CONTROL_X + 40, ROWS["interval_field"])
+
+    def picker(self, column, part):
+        """A point of the time picker: part is 'up', 'value' or 'down', column 0 (hours) to 3."""
+        y = {"up": PICKER_UP_Y, "value": PICKER_VALUE_Y, "down": PICKER_DOWN_Y}[part]
+        return self.at(PICKER_COLUMN_X + column * PICKER_COLUMN_STEP, y)
+
+    def picker_ok(self):
+        return self.at(*PICKER_OK)
 
     def slider(self, row, position):
         """Point on a slider for a position from 0 to 1."""
-        start = self.panel_x() + CONTROL_X + SLIDER_KNOB
-        end = self.width - MARGIN - 10 - SLIDER_KNOB
-        return (round(start + (end - start) * position), MARGIN + ROWS[row])
+        start = CONTROL_X + SLIDER_KNOB
+        end = CONTENT_RIGHT - SLIDER_KNOB
+        return self.at(round(start + (end - start) * position), ROWS[row])
 
     def open_panel(self):
         self.move("show settings panel", self.width - 5, 5)

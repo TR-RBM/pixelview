@@ -46,3 +46,25 @@
 /// Does what is due at `now` and returns when to wake up next.
 ```
 
+## refid: 65
+
+```text
+/// The most memory the images beside the shown one may hold: the image shown before and the one
+/// loaded ahead. Chosen so that one photo of 50 megapixels (150 MB at 3 bytes per pixel) or the
+/// two neighbours of a 12 megapixel photo fit; images above it are decoded when they are opened.
+```
+
+## refid: 66
+
+```text
+/// The work that waits until the image is drawn: listing the folder and loading the next image.
+```
+
+## refid: 67
+
+```text
+/// Asks to stay above the other windows only in window mode: some window managers (awesome)
+    /// take a window out of fullscreen mode when it asks for that, and a fullscreen window covers
+    /// the other windows anyway.
+```
+

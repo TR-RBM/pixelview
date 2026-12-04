@@ -18,15 +18,18 @@ pub const INTERVAL_SLIDER_MAX_MS: u64 = 600_000;
 pub const INTERVAL_STEP_MS: u64 = 100;
 
 const MARGIN: i32 = 8;
-const PAD_LEFT: i32 = 12;
-const PAD_RIGHT: i32 = 10;
-const NAME_X: i32 = 34;
-const CONTROL_X: i32 = 122;
-const ROW: i32 = 28;
-const HEADING: i32 = 26;
-const SEPARATOR: i32 = 9;
+const PAD_LEFT: i32 = 16;
+const PAD_RIGHT: i32 = 12;
+const NAME_X: i32 = 38;
+const CONTROL_X: i32 = 128;
+const SLIDER_ROW: i32 = 28;
+const BUTTON_ROW: i32 = 30;
+const HEADING: i32 = 28;
 const BUTTON: i32 = 20;
-const FIELD: i32 = 22;
+const TOGGLE_STEP: i32 = 21;
+const BUTTON_STEP: i32 = 25;
+const FIELD: i32 = 24;
+const RESET_WIDTH: i32 = 56;
 const KNOB: i32 = 6;
 const EDGE_GRIP: i32 = 4;
 const SMALL: i32 = 6;
@@ -267,30 +270,30 @@ impl Builder {
         self.y += HEADING;
     }
 
-    fn row(&mut self, icon: IconId, text: &'static str) -> i32 {
-        let row = self.rect(0, self.y, self.width, ROW);
+    fn row(&mut self, icon: IconId, text: &'static str, height: i32) -> i32 {
+        let row = self.rect(0, self.y, self.width, height);
         self.labels.push(Label::Row { icon, text, row });
         let top = self.y;
-        self.y += ROW;
+        self.y += height;
         top
     }
 
-    fn separator(&mut self) {
-        let rect = self.rect(PAD_LEFT, self.y + SEPARATOR / 2, self.width - PAD_LEFT - PAD_RIGHT, 1);
+    fn separator(&mut self, before: i32, after: i32) {
+        let rect = self.rect(PAD_LEFT, self.y + before, self.width - PAD_LEFT - PAD_RIGHT, 1);
         let rect = Rect { y1: rect.y0 + 1, ..rect };
         self.labels.push(Label::Line { rect });
-        self.y += SEPARATOR;
+        self.y += before + 1 + after;
     }
 
-    fn buttons(&mut self, top: i32, buttons: &[(IconId, Hit, bool)]) {
+    fn buttons(&mut self, top: i32, step: i32, buttons: &[(IconId, Hit, bool)]) {
         for (index, (icon, hit, marked)) in buttons.iter().enumerate() {
-            let rect = self.rect(CONTROL_X + index as i32 * (BUTTON + 1), top + (ROW - BUTTON) / 2, BUTTON, BUTTON);
+            let rect = self.rect(CONTROL_X + index as i32 * step, top + (BUTTON_ROW - BUTTON) / 2, BUTTON, BUTTON);
             self.widgets.push(Widget { rect, hit: *hit, kind: Kind::IconButton { icon: *icon, marked: *marked } });
         }
     }
 
     fn slider(&mut self, top: i32, slider: Slider, position: f64) {
-        let rect = self.rect(CONTROL_X, top, self.control_width(), ROW);
+        let rect = self.rect(CONTROL_X, top, self.control_width(), SLIDER_ROW);
         self.widgets.push(Widget { rect, hit: Hit::Slider(slider), kind: Kind::Slider { position } });
     }
 }
@@ -306,49 +309,50 @@ impl Layout {
         let width = values.panel_width.clamp(least, most) as i32;
         let origin_x = window_width as i32 - (MARGIN + width) * scale;
         let origin_y = MARGIN * scale;
-        let mut b = Builder { origin_x, origin_y, scale, width, y: 4, widgets: Vec::new(), labels: Vec::new() };
+        let mut b = Builder { origin_x, origin_y, scale, width, y: 6, widgets: Vec::new(), labels: Vec::new() };
 
         b.heading("General");
-        let top = b.row(IconId::Options, "Options");
+        b.y -= 1;
+        let top = b.row(IconId::Options, "Options", BUTTON_ROW);
         let pick = |on: bool, on_icon: IconId, off_icon: IconId| if on { on_icon } else { off_icon };
-        b.buttons(top, &[
+        b.buttons(top, TOGGLE_STEP, &[
             (pick(values.always_on_top, IconId::AlwaysOnTopOn, IconId::AlwaysOnTopOff), Hit::Toggle(Toggle::AlwaysOnTop), values.always_on_top),
             (pick(values.slideshow, IconId::SlideshowOn, IconId::SlideshowOff), Hit::Toggle(Toggle::Slideshow), values.slideshow),
             (pick(values.shuffle, IconId::ShuffleOn, IconId::ShuffleOff), Hit::Toggle(Toggle::Shuffle), values.shuffle),
             (pick(values.repeat, IconId::RepeatOn, IconId::RepeatOff), Hit::Toggle(Toggle::Repeat), values.repeat),
             (pick(values.fullscreen, IconId::FullscreenOn, IconId::FullscreenOff), Hit::Toggle(Toggle::Fullscreen), values.fullscreen),
         ]);
-        let top = b.row(IconId::Actions, "Actions");
-        b.buttons(top, &[
+        let top = b.row(IconId::Actions, "Actions", BUTTON_ROW);
+        b.buttons(top, BUTTON_STEP, &[
             (IconId::FitToWindow, Hit::Action(Action::FitToWindow), false),
             (IconId::RotateLeft, Hit::Action(Action::RotateLeft), false),
             (IconId::RotateRight, Hit::Action(Action::RotateRight), false),
             (IconId::Save, Hit::Action(Action::Save), false),
         ]);
-        let top = b.row(IconId::SortBy, "Sort By");
-        let sort_field = b.rect(CONTROL_X, top + (ROW - FIELD) / 2, b.control_width(), FIELD);
+        let top = b.row(IconId::SortBy, "Sort By", BUTTON_ROW);
+        let sort_field = b.rect(CONTROL_X, top + (BUTTON_ROW - FIELD) / 2, b.control_width(), FIELD);
         b.widgets.push(Widget {
             rect: sort_field,
             hit: Hit::SortField,
             kind: Kind::Field { text: values.sort_by.label().to_string(), drop_down: true, active: values.sort_open },
         });
-        b.separator();
+        b.separator(6, 5);
 
-        let reset = b.rect(b.width - PAD_RIGHT - 48, b.y + 3, 48, BUTTON);
+        let reset = b.rect(b.width - PAD_RIGHT - RESET_WIDTH, b.y + 2, RESET_WIDTH, FIELD);
         b.widgets.push(Widget { rect: reset, hit: Hit::Reset, kind: Kind::TextButton { text: "Reset", strong: false } });
         b.heading("Adjustments");
-        let top = b.row(IconId::Brightness, "Brightness");
+        let top = b.row(IconId::Brightness, "Brightness", SLIDER_ROW);
         b.slider(top, Slider::Brightness, adjust_to_position(values.adjust.brightness));
-        let top = b.row(IconId::Contrast, "Contrast");
+        let top = b.row(IconId::Contrast, "Contrast", SLIDER_ROW);
         b.slider(top, Slider::Contrast, adjust_to_position(values.adjust.contrast));
-        b.separator();
+        b.separator(4, 2);
 
-        let top = b.row(IconId::Effects, "Effects");
-        b.buttons(top, &[(IconId::Invert, Hit::Invert, values.adjust.invert)]);
-        b.separator();
+        let top = b.row(IconId::Effects, "Effects", BUTTON_ROW);
+        b.buttons(top, BUTTON_STEP, &[(IconId::Invert, Hit::Invert, values.adjust.invert)]);
+        b.separator(5, 5);
 
         b.heading("Slideshow");
-        let top = b.row(IconId::Interval, "Interval");
+        let top = b.row(IconId::Interval, "Interval", SLIDER_ROW);
         b.slider(top, Slider::Interval, interval_to_position(values.interval_ms));
         let field = b.rect(CONTROL_X, b.y, b.control_width(), FIELD);
         b.widgets.push(Widget {
@@ -356,21 +360,22 @@ impl Layout {
             hit: Hit::IntervalField,
             kind: Kind::Field { text: format_interval(values.interval_ms), drop_down: false, active: values.picker.is_some() },
         });
-        b.y += FIELD + 4;
+        b.y += FIELD;
         if let Some(picker) = &values.picker {
+            b.y += 6;
             b.picker(picker);
         }
-        b.separator();
+        b.separator(10, 4);
 
-        let top = b.row(IconId::Transparency, "Transparency");
+        let top = b.row(IconId::Transparency, "Transparency", BUTTON_ROW);
         let chosen = |background: Background| values.background == background;
-        b.buttons(top, &[
+        b.buttons(top, BUTTON_STEP, &[
             (IconId::BackgroundBlack, Hit::Background(Background::Black), chosen(Background::Black)),
             (IconId::BackgroundGray, Hit::Background(Background::Gray), chosen(Background::Gray)),
             (IconId::BackgroundWhite, Hit::Background(Background::White), chosen(Background::White)),
             (IconId::BackgroundCheckerboard, Hit::Background(Background::Checkerboard), chosen(Background::Checkerboard)),
         ]);
-        b.y += 6;
+        b.y += 9;
 
         if values.sort_open {
             for (index, choice) in SortBy::ALL.into_iter().enumerate() {
@@ -547,9 +552,9 @@ impl Builder {
                 self.labels.push(Label::Large { text: if field == 2 { "." } else { ":" }, rect: mark });
             }
         }
-        let ok = self.rect(self.width - PAD_RIGHT - 6 - 48, value_top + VALUE + ARROW + 6, 48, FIELD);
+        let ok = self.rect(self.width - PAD_RIGHT - 6 - RESET_WIDTH, value_top + VALUE + ARROW + 6, RESET_WIDTH, FIELD);
         self.widgets.push(Widget { rect: ok, hit: Hit::PickerOk, kind: Kind::TextButton { text: "OK", strong: true } });
-        self.y += height + 4;
+        self.y += height;
     }
 }
 
