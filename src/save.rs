@@ -1,18 +1,15 @@
 use std::path::Path;
 
-use crate::frame::Frame;
 use crate::orient::Orient;
+use crate::tone::Adjust;
 
 pub struct SaveRequest<'a> {
     pub path: &'a Path,
     /// refid: 7
-    pub frames: &'a [Frame],
-    /// refid: 8
     pub file_orient: Orient,
-    /// refid: 9
+    /// refid: 8
     pub view_orient: Orient,
-    /// refid: 10
-    pub lut: Option<&'a [u8; 256]>,
+    pub adjust: Adjust,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
