@@ -1,0 +1,158 @@
+"""Starts pixelview and controls it with simulated mouse and keyboard input (xdotool).
+
+Each step records the time from the input to the redrawn window, as the viewer reports it with
+--timing (from the arrival of the event) and as this script sees it (from before xdotool starts).
+"""
+
+import os
+import subprocess
+import threading
+import time
+
+PANEL_WIDTH = 236
+MARGIN = 8
+CONTROL_X = 122
+BUTTON_STEP = 21
+ROWS = {
+    "options": 44,
+    "actions": 72,
+    "sort": 100,
+    "reset": 136,
+    "brightness": 163,
+    "contrast": 191,
+    "effects": 228,
+    "interval": 291,
+    "interval_field": 316,
+    "transparency": 354,
+}
+SORT_CHOICE_STEP = 22
+SLIDER_KNOB = 6
+PICKER_TOP = 331
+
+
+def parse(line):
+    """Turns 'timing input name=key redraw_us=12 t_ns=5' into ('input', {...})."""
+    parts = line.split()
+    if len(parts) < 2 or parts[0] != "timing":
+        return None
+    fields = dict(part.split("=", 1) for part in parts[2:])
+    return parts[1], fields
+
+
+class Viewer:
+    def __init__(self, binary, arguments, display, config_home, width=1920, height=1080, timing=True):
+        self.environment = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=config_home)
+        self.width = width
+        self.height = height
+        self.events = []
+        self.steps = []
+        self.started_ns = time.monotonic_ns()
+        options = ["--timing"] if timing else []
+        self.process = subprocess.Popen(
+            [binary, *options, *arguments],
+            env=self.environment,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        for line in self.process.stderr:
+            event = parse(line)
+            if event:
+                self.events.append(event)
+
+    def wait_event(self, kind, start=0, timeout=10.0):
+        """Returns the first event of `kind` at index `start` or later."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for kind_seen, fields in self.events[start:]:
+                if kind_seen == kind:
+                    return fields
+            time.sleep(0.002)
+        return None
+
+    def xdotool(self, *arguments):
+        subprocess.run(["xdotool", *arguments], env=self.environment, check=True, timeout=10)
+
+    def step(self, name, *arguments, settle=0.25):
+        """Sends one input and records how long the redraw took. Returns the record."""
+        seen = len(self.events)
+        before_ns = time.monotonic_ns()
+        self.xdotool(*arguments)
+        deadline = time.monotonic() + settle
+        redraw = None
+        while time.monotonic() < deadline and redraw is None:
+            for kind, fields in self.events[seen:]:
+                if kind == "input" and int(fields["t_ns"]) >= before_ns:
+                    redraw = fields
+                    break
+            time.sleep(0.001)
+        time.sleep(max(0.0, deadline - time.monotonic()))
+        record = {"name": name, "redraw_us": None, "end_to_end_us": None, "worst_us": None}
+        if redraw:
+            later = [int(f["redraw_us"]) for k, f in self.events[seen:] if k == "input"]
+            record["redraw_us"] = int(redraw["redraw_us"])
+            record["end_to_end_us"] = (int(redraw["t_ns"]) - before_ns) // 1000
+            record["worst_us"] = max(later)
+        self.steps.append(record)
+        return record
+
+    def key(self, name, keys):
+        return self.step(name, "key", keys)
+
+    def move(self, name, x, y):
+        return self.step(name, "mousemove", str(x), str(y))
+
+    def click_at(self, name, x, y):
+        self.move(name + " (pointer)", x, y)
+        return self.step(name, "click", "1")
+
+    def wheel(self, name, up):
+        return self.step(name, "click", "4" if up else "5")
+
+    def drag(self, name, from_x, from_y, to_x, to_y, moves=8):
+        self.move(name + " (pointer)", from_x, from_y)
+        self.step(name + " (press)", "mousedown", "1")
+        for index in range(1, moves + 1):
+            x = from_x + (to_x - from_x) * index // moves
+            y = from_y + (to_y - from_y) * index // moves
+            self.step(name, "mousemove", str(x), str(y), settle=0.05)
+        return self.step(name + " (release)", "mouseup", "1")
+
+    def panel_x(self):
+        return self.width - MARGIN - PANEL_WIDTH
+
+    def button(self, row, index):
+        """Centre of the button `index` in a panel row."""
+        return (self.panel_x() + CONTROL_X + index * BUTTON_STEP + 10, MARGIN + ROWS[row])
+
+    def slider(self, row, position):
+        """Point on a slider for a position from 0 to 1."""
+        start = self.panel_x() + CONTROL_X + SLIDER_KNOB
+        end = self.width - MARGIN - 10 - SLIDER_KNOB
+        return (round(start + (end - start) * position), MARGIN + ROWS[row])
+
+    def open_panel(self):
+        self.move("show settings panel", self.width - 5, 5)
+        self.move("pointer into panel", self.panel_x() + 60, MARGIN + 20)
+
+    def screenshot(self, path, crop=None):
+        subprocess.run(["import", "-window", "root", path], env=self.environment, check=True, timeout=20)
+        if crop:
+            geometry = "{}x{}+{}+{}".format(crop[2], crop[3], crop[0], crop[1])
+            subprocess.run(["magick", path, "-crop", geometry, "+repage", path], check=True, timeout=20)
+
+    def alive(self):
+        return self.process.poll() is None
+
+    def close(self):
+        if self.alive():
+            self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=5)
+        self.reader.join(timeout=2)
