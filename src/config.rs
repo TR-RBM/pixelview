@@ -29,6 +29,37 @@ impl Background {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Title {
+    #[default]
+    FileName,
+    Path,
+    ProgramName,
+}
+
+impl Title {
+    pub const ALL: [Title; 3] = [Title::FileName, Title::Path, Title::ProgramName];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Title::FileName => "File Name",
+            Title::Path => "Path",
+            Title::ProgramName => "Program Name",
+        }
+    }
+
+    /// refid: 191
+    pub fn text(self, file: Option<&std::path::Path>) -> String {
+        let shown = match self {
+            Title::FileName => file.and_then(|file| file.file_name()).map(|name| name.to_string_lossy().into_owned()),
+            Title::Path => file.map(|file| file.to_string_lossy().into_owned()),
+            Title::ProgramName => None,
+        };
+        shown.unwrap_or_else(|| "pixelview".to_string())
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowState {
@@ -40,6 +71,7 @@ pub struct WindowState {
     pub always_on_top: bool,
     pub panel_width: u32,
     pub background: Background,
+    pub title: Title,
 }
 
 impl Default for WindowState {
@@ -53,6 +85,7 @@ impl Default for WindowState {
             always_on_top: false,
             panel_width: PANEL_WIDTH,
             background: Background::Black,
+            title: Title::FileName,
         }
     }
 }
@@ -120,6 +153,18 @@ mod tests {
         assert_eq!(config.slideshow.interval_ms, 5000);
         assert_eq!(config.sort_by, SortBy::Name);
         assert_eq!(config.window.background, Background::Black);
+        assert_eq!(config.window.title, Title::FileName);
+    }
+
+    #[test]
+    fn title_texts() {
+        let file = std::path::Path::new("/pictures/holiday/beach.png");
+        assert_eq!(Title::FileName.text(Some(file)), "beach.png");
+        assert_eq!(Title::Path.text(Some(file)), "/pictures/holiday/beach.png");
+        assert_eq!(Title::ProgramName.text(Some(file)), "pixelview");
+        for title in Title::ALL {
+            assert_eq!(title.text(None), "pixelview");
+        }
     }
 
     #[test]
@@ -130,6 +175,7 @@ mod tests {
         config.window.x = Some(-20);
         config.window.width = Some(900);
         config.window.background = Background::Checkerboard;
+        config.window.title = Title::Path;
         config.slideshow.interval_ms = 3_723_004;
         let content = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&content).unwrap(), config);

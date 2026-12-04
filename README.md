@@ -20,20 +20,22 @@ pixelview FILE
 
 | Key | Action |
 |---|---|
-| Left Arrow, Right Arrow | Previous or next image in the folder |
+| Right Arrow, D, W | Next image in the folder |
+| Left Arrow, A, S | Previous image in the folder |
 | Mouse wheel, +, - | Zoom |
 | Drag with the left mouse button | Move the image |
 | C | Fit to window |
 | R, Shift+R | Rotate right or left |
 | Ctrl+S | Save rotation, adjustments and effects to the file |
-| S | Start or stop the slideshow |
+| F5 | Start or stop the slideshow |
 | Space | Pause or continue the slideshow or an animation |
 | , and . | Previous or next frame of an animation |
 | Delete | Move the image to the trash and show the next image (needs Thunar and gio) |
 | F11 | Fullscreen |
+| H | Show or hide the keyboard shortcuts |
 | Escape | Quit |
 
-Move the mouse pointer to the top right corner of the window to show the settings panel.
+Move the mouse pointer to show the settings panel. It hides after 2 seconds without a movement, unless the pointer is on it.
 
 Settings and the window state are stored in `$XDG_CONFIG_HOME/pixelview/config.toml` (default `~/.config/pixelview/config.toml`).
 

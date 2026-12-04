@@ -21,26 +21,28 @@ ROWS = {
     "options": 48,
     "actions": 78,
     "sort": 108,
-    "reset": 150,
-    "brightness": 178,
-    "contrast": 206,
-    "effects": 242,
-    "interval": 310,
-    "interval_field": 336,
-    "transparency": 378,
+    "title": 138,
+    "reset": 180,
+    "brightness": 208,
+    "contrast": 236,
+    "effects": 272,
+    "interval": 340,
+    "interval_field": 366,
+    "transparency": 408,
 }
 TOGGLES = ("always_on_top", "slideshow", "shuffle", "repeat", "fullscreen")
 ACTIONS = ("fit", "rotate_left", "rotate_right", "save")
 BACKGROUNDS = ("black", "gray", "white", "checkerboard")
 SORT_CHOICES = ("name", "date_modified", "size", "type")
-SORT_CHOICE_HEIGHT = 24
+TITLE_CHOICES = ("file_name", "path", "program_name")
+CHOICE_HEIGHT = 24
 SLIDER_KNOB = 6
 PICKER_COLUMN_X = 43
 PICKER_COLUMN_STEP = 51
-PICKER_UP_Y = 382
-PICKER_VALUE_Y = 404
-PICKER_DOWN_Y = 426
-PICKER_OK = (190, 452)
+PICKER_UP_Y = 412
+PICKER_VALUE_Y = 434
+PICKER_DOWN_Y = 456
+PICKER_OK = (190, 482)
 DIALOG_COLUMNS = 57
 
 
@@ -190,8 +192,22 @@ class Viewer:
         return self.at(CONTROL_X + 40, ROWS["sort"])
 
     def sort_choice(self, name):
-        y = ROWS["sort"] + SORT_CHOICE_HEIGHT * (SORT_CHOICES.index(name) + 1)
+        y = ROWS["sort"] + CHOICE_HEIGHT * (SORT_CHOICES.index(name) + 1)
         return self.at(CONTROL_X + 40, y)
+
+    def title_field(self):
+        return self.at(CONTROL_X + 40, ROWS["title"])
+
+    def title_choice(self, name):
+        y = ROWS["title"] + CHOICE_HEIGHT * (TITLE_CHOICES.index(name) + 1)
+        return self.at(CONTROL_X + 40, y)
+
+    def window_name(self):
+        result = subprocess.run(
+            ["xdotool", "getwindowname", self.window_id()],
+            env=self.environment, check=True, capture_output=True, text=True, timeout=10,
+        )
+        return result.stdout.rstrip("\n")
 
     def interval_field(self):
         return self.at(CONTROL_X + 40, ROWS["interval_field"])

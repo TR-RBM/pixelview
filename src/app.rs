@@ -24,7 +24,7 @@ use crate::text::Text;
 use crate::timing::Timing;
 use crate::tone::Adjust;
 use crate::trash;
-use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, Picker, Slider, Toggle, Values};
+use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, List, Picker, Slider, Toggle, Values};
 
 /// refid: 1
 const MEMORY_LIMIT: u64 = 1_000_000_000;
@@ -34,7 +34,8 @@ const NEIGHBOUR_BUDGET: u64 = 256_000_000;
 const ZOOM_STEP: f64 = 1.259_921_049_894_873_2;
 /// refid: 4
 const WINDOW_SIZE: (u32, u32) = (800, 600);
-const HOT_CORNER: f64 = 48.0;
+/// refid: 189
+const PANEL_REST: Duration = Duration::from_secs(2);
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 const NOTICE_TIME: Duration = Duration::from_secs(3);
 const WHEEL_PIXELS_PER_STEP: f64 = 15.0;
@@ -174,7 +175,7 @@ impl Image {
 enum Content {
     Empty,
     Image(Image),
-    Failed { name: String, reason: String },
+    Failed { path: PathBuf, name: String, reason: String },
 }
 
 /// refid: 6
@@ -240,12 +241,14 @@ pub struct App {
     modifiers: ModifiersState,
     drag: Drag,
     panel_visible: bool,
-    sort_open: bool,
+    panel_until: Option<Instant>,
+    open_list: Option<List>,
     picker: Option<Picker>,
     hover: Option<Hit>,
     tooltip: Option<(&'static str, i32, i32)>,
     tooltip_due: Option<Instant>,
     dialog: Option<(Dialog, PathBuf)>,
+    help: bool,
     notice: Option<(String, Instant)>,
 
     redraw_all: bool,
@@ -285,12 +288,14 @@ impl App {
             modifiers: ModifiersState::empty(),
             drag: Drag::None,
             panel_visible: false,
-            sort_open: false,
+            panel_until: None,
+            open_list: None,
             picker: None,
             hover: None,
             tooltip: None,
             tooltip_due: None,
             dialog: None,
+            help: false,
             notice: None,
             redraw_all: true,
             redraw_overlays: false,
@@ -408,12 +413,12 @@ impl App {
 
     fn set_title(&self) {
         let Some(graphics) = &self.graphics else { return };
-        let name = match &self.content {
-            Content::Image(image) => image.path.file_name().map(|name| name.to_string_lossy().into_owned()),
-            Content::Failed { name, .. } => Some(name.clone()),
+        let file = match &self.content {
+            Content::Image(image) => Some(image.path.as_path()),
+            Content::Failed { path, .. } => Some(path.as_path()),
             Content::Empty => None,
         };
-        graphics.window.set_title(&name.map_or("pixelview".to_string(), |name| format!("{name} - pixelview")));
+        graphics.window.set_title(&self.config.window.title.text(file));
     }
 
     /// refid: 9
@@ -622,7 +627,8 @@ impl App {
             interval_ms: self.config.slideshow.interval_ms,
             background: self.config.window.background,
             panel_width: self.config.window.panel_width,
-            sort_open: self.sort_open,
+            title: self.config.window.title,
+            open_list: self.open_list,
             picker: self.picker.clone(),
         }
     }
@@ -834,10 +840,17 @@ impl App {
         match hit {
             Hit::Toggle(toggle) => self.toggle(toggle),
             Hit::Action(action) => self.act(action),
-            Hit::SortField => self.sort_open = !self.sort_open,
+            Hit::SortField => self.open_list = (self.open_list != Some(List::SortBy)).then_some(List::SortBy),
             Hit::SortChoice(choice) => {
-                self.sort_open = false;
+                self.open_list = None;
                 self.set_sort(choice);
+            }
+            Hit::TitleField => self.open_list = (self.open_list != Some(List::WindowTitle)).then_some(List::WindowTitle),
+            Hit::TitleChoice(choice) => {
+                self.open_list = None;
+                self.config.window.title = choice;
+                self.set_title();
+                self.store_config();
             }
             Hit::Reset => self.set_adjust(|adjust| *adjust = Adjust::default()),
             Hit::Invert => self.set_adjust(|adjust| adjust.invert = !adjust.invert),
@@ -915,6 +928,14 @@ impl App {
 
     fn pointer_moved(&mut self, x: f64, y: f64) {
         let previous = self.pointer.replace((x, y));
+        // refid: 190
+        if self.drag != Drag::Image && previous.is_some_and(|previous| previous != (x, y)) {
+            self.panel_until = Some(Instant::now() + PANEL_REST);
+            if !self.panel_visible && self.dialog.is_none() {
+                self.panel_visible = true;
+                self.redraw_overlays = true;
+            }
+        }
         match self.drag {
             Drag::Image => {
                 if let Some((old_x, old_y)) = previous {
@@ -935,14 +956,6 @@ impl App {
             }
             Drag::Widget(_) | Drag::None => {}
         }
-        let (window_w, _) = self.window_size();
-        let corner = HOT_CORNER * f64::from(self.scale());
-        if !self.panel_visible && self.dialog.is_none() && x >= f64::from(window_w) - corner && y < corner {
-            self.panel_visible = true;
-            self.redraw_overlays = true;
-        } else if self.panel_visible && self.picker.is_none() && !self.layout().hover_area().contains(x, y) {
-            self.hide_panel();
-        }
         let hover = self.hit_at(x, y);
         if hover != self.hover {
             self.hover = hover;
@@ -960,7 +973,7 @@ impl App {
 
     fn hide_panel(&mut self) {
         self.panel_visible = false;
-        self.sort_open = false;
+        self.open_list = None;
         self.hover = None;
         self.tooltip = None;
         self.tooltip_due = None;
@@ -972,9 +985,7 @@ impl App {
         if self.drag != Drag::None {
             return;
         }
-        if self.panel_visible && self.picker.is_none() {
-            self.hide_panel();
-        }
+        self.panel_until = Some(Instant::now() + PANEL_REST);
         if self.hover.take().is_some() || self.tooltip.take().is_some() {
             self.redraw_overlays = true;
         }
@@ -985,8 +996,9 @@ impl App {
         let Some((x, y)) = self.pointer else { return };
         if pressed {
             let hit = self.hit_at(x, y);
-            if self.sort_open && !matches!(hit, Some(Hit::SortChoice(_) | Hit::SortField)) {
-                self.sort_open = false;
+            let on_list = matches!(hit, Some(Hit::SortChoice(_) | Hit::SortField | Hit::TitleChoice(_) | Hit::TitleField));
+            if self.open_list.is_some() && !on_list {
+                self.open_list = None;
                 self.redraw_overlays = true;
             }
             if self.tooltip.take().is_some() {
@@ -1106,6 +1118,7 @@ impl App {
             Key::Named(NamedKey::ArrowLeft) => self.switch(-1),
             Key::Named(NamedKey::Space) => self.toggle_pause(),
             Key::Named(NamedKey::Delete) => self.trash(),
+            Key::Named(NamedKey::F5) => self.set_slideshow(self.slideshow.is_none()),
             Key::Character(text) => match text.to_lowercase().as_str() {
                 "," => self.step_frame(-1),
                 "." => self.step_frame(1),
@@ -1113,9 +1126,13 @@ impl App {
                 "-" => self.zoom(-1.0, None),
                 "c" if !control => self.fit(),
                 "r" if !control => self.rotate(!shift),
+                "d" | "w" if !control => self.switch(1),
+                "a" if !control => self.switch(-1),
                 "s" if control => self.save(),
-                "s" => {
-                    self.set_slideshow(self.slideshow.is_none());
+                "s" => self.switch(-1),
+                "h" if !control => {
+                    self.help = !self.help;
+                    self.redraw_overlays = true;
                 }
                 _ => {}
             },
@@ -1162,7 +1179,7 @@ impl App {
                     } else if let Some(current) = self.job.take_if(|current| current.id == job) {
                         if self.pending_path.take().is_some() {
                             let name = current.path.file_name().map_or_else(|| current.path.to_string_lossy(), |name| name.to_string_lossy());
-                            self.content = Content::Failed { name: name.into_owned(), reason };
+                            self.content = Content::Failed { path: current.path.clone(), name: name.into_owned(), reason };
                             self.set_title();
                             if self.folder.as_deref() != current.path.parent() {
                                 self.list_folder(&current.path);
@@ -1258,6 +1275,15 @@ impl App {
                 sooner(due);
             }
         }
+        if let Some(until) = self.panel_until.filter(|_| self.panel_visible) {
+            let on_panel = self.pointer.is_some_and(|(x, y)| self.layout().hover_area().contains(x, y));
+            let held = on_panel || self.picker.is_some() || !matches!(self.drag, Drag::None | Drag::Image);
+            if !held && now >= until {
+                self.hide_panel();
+            } else if !held {
+                sooner(until);
+            }
+        }
         if let Some((_, until)) = &self.notice {
             if now >= *until {
                 self.notice = None;
@@ -1341,7 +1367,8 @@ impl App {
             interval_ms: self.config.slideshow.interval_ms,
             background: self.config.window.background,
             panel_width: self.config.window.panel_width,
-            sort_open: self.sort_open,
+            title: self.config.window.title,
+            open_list: self.open_list,
             picker: self.picker.clone(),
         };
         let layout = self.panel_visible.then(|| Layout::new(&values, width, scale));
@@ -1358,6 +1385,9 @@ impl App {
         }
         if self.notice.is_some() {
             overlays = overlays.union(ui::notice_area(width, height, scale));
+        }
+        if self.help {
+            overlays = overlays.union(ui::help_rect(width, height, scale));
         }
         let message = matches!(self.content, Content::Failed { .. });
         let clip = if self.redraw_all || message || buffer.age() != 1 {
@@ -1376,11 +1406,14 @@ impl App {
             _ => None,
         };
         render::draw(&mut target, clip, scene.as_ref(), self.config.window.background);
-        if let Content::Failed { name, reason } = &self.content {
+        if let Content::Failed { name, reason, .. } = &self.content {
             ui::draw_message(&mut target, clip, &mut self.text, name, reason, scale);
         }
         if let Some((notice, _)) = &self.notice {
             ui::draw_notice(&mut target, clip, &mut self.text, notice, scale);
+        }
+        if self.help {
+            ui::draw_help(&mut target, clip, &mut self.text, scale);
         }
         let pressed = match self.drag {
             Drag::Widget(hit) => Some(hit),

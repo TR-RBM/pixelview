@@ -93,3 +93,16 @@
 // A listing read before a file was moved to the trash still names that file.
 ```
 
+## refid: 189
+
+```text
+/// How long the settings panel stays after the last movement of the pointer. The user set 2 seconds.
+```
+
+## refid: 190
+
+```text
+// The first position after the pointer has entered the window is not a movement, and moving
+        // the image does not call the panel.
+```
+

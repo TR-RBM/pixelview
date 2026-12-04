@@ -26,6 +26,8 @@ from PIL import Image, ImageChops
 import drive
 
 IMAGES = Path(__file__).resolve().parent / "images"
+# Seconds of pointer rest after which the viewer hides the settings panel.
+REST = 2.0
 PHOTO = IMAGES / "large" / "photo-4000x3000.jpg"
 SMALL = ("photo-320x240.png", "photo-240x320.jpg", "png-alpha.png", "gif-animated.gif", "webp-lossless.webp")
 
@@ -143,6 +145,21 @@ def view_part(session):
     for name, key in (("key Right", "Right"), ("key Right (2)", "Right"), ("key Left", "Left"), ("key Left (2)", "Left")):
         session.switch(name, key)
         session.expect(session.changed("switched"), name + " did not switch the image")
+    sizes = []
+    for name, key in (("key D", "d"), ("key W", "w"), ("key A", "a"), ("key S", "s")):
+        event = session.switch(name, key)
+        sizes.append((event["width"], event["height"]) if event else None)
+    session.expect(sizes[0] == ("240", "320"), "D did not open the next image: {}".format(sizes[0]))
+    session.expect(sizes[1] not in (sizes[0], ("4000", "3000")), "W did not open the next image: {}".format(sizes[1]))
+    session.expect(sizes[2] == sizes[0], "A did not open the previous image: {}".format(sizes[2]))
+    session.expect(sizes[3] == ("4000", "3000"), "S did not open the previous image: {}".format(sizes[3]))
+    time.sleep(REST + 0.3)
+    help_box = (viewer.width // 2 - 200, viewer.height // 2 - 200, viewer.width // 2 + 200, viewer.height // 2 + 200)
+    without = session.shot("help-before")
+    viewer.key("key H (show)", "h")
+    session.expect(not same(session.shot("help"), without, help_box), "H did not show the keyboard shortcuts")
+    viewer.key("key H (hide)", "h")
+    session.expect(same(session.shot("help-hidden"), without), "H did not hide the keyboard shortcuts")
     viewer.key("key F11 (window)", "F11", )
     time.sleep(0.4)
     session.expect(session.changed("windowed"), "F11 did not leave fullscreen mode")
@@ -153,7 +170,7 @@ def view_part(session):
 
 def panel_part(session):
     viewer = session.viewer
-    panel_box = (viewer.panel_x(), 0, viewer.width, 480)
+    panel_box = (viewer.panel_x(), 0, viewer.width, 510)
     session.changed("before-panel")
     viewer.open_panel()
     session.expect(session.changed("panel", panel_box), "the settings panel did not show")
@@ -177,6 +194,12 @@ def panel_part(session):
         viewer.click_at("drop-down Sort By", *viewer.sort_field())
         viewer.click_at("choice " + choice, *viewer.sort_choice(choice))
         session.expect(session.config()["sort_by"] == choice, "Sort By {} is not in config.toml".format(choice))
+    shown = session.folder / "b-photo.jpg"
+    for choice, title in (("path", str(shown)), ("program_name", "pixelview"), ("file_name", shown.name)):
+        viewer.click_at("drop-down Window Title", *viewer.title_field())
+        viewer.click_at("choice " + choice, *viewer.title_choice(choice))
+        session.expect(session.config()["window"]["title"] == choice, "Window Title {} is not in config.toml".format(choice))
+        session.expect(viewer.window_name() == title, "Window Title {}: the title is {!r}, expected {!r}".format(choice, viewer.window_name(), title))
     for name in ("gray", "white", "checkerboard", "black"):
         viewer.click_at("background " + name, *viewer.background(name))
         session.expect(session.config()["window"]["background"] == name, "background {} is not in config.toml".format(name))
@@ -196,6 +219,7 @@ def panel_part(session):
     viewer.move("pointer beside the controls", *viewer.at(60, 20))
     session.changed("picker-idle", panel_box)
     viewer.move("pointer out of the panel", 400, 400)
+    time.sleep(REST + 0.3)
     session.expect(not session.changed("picker-kept", panel_box), "the panel hid while the time picker was open")
     viewer.click_at("picker minutes up", *viewer.picker(1, "up"))
     viewer.click_at("picker seconds down", *viewer.picker(2, "down"))
@@ -208,10 +232,43 @@ def panel_part(session):
     time.sleep(0.8)
     session.expect(session.changed("tooltip", panel_box), "no tooltip showed")
     viewer.move("pointer out of the panel (2)", 400, 400)
+    time.sleep(REST + 0.3)
     session.expect(session.changed("panel-hidden", panel_box), "the settings panel did not hide")
     viewer.key("key Escape", "Escape")
     time.sleep(0.4)
     session.expect(not viewer.alive(), "Escape did not quit")
+    viewer.close()
+
+
+def panel_rest_part(session):
+    """Moving the pointer shows the settings panel; it hides after 2 seconds of rest outside the panel."""
+    viewer = session.start([str(session.folder / "a-photo-320x240.png")])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.5)
+    # The image is 1440 wide in the window centre, so this part of the panel lies on the background.
+    box = (1700, 0, viewer.width, 400)
+    hidden = session.shot("rest-start").crop(box)
+    session.expect(hidden.getbbox() is None, "the settings panel shows at the start without a movement of the pointer")
+
+    def visible(name):
+        return not same(session.shot(name).crop(box), hidden)
+
+    viewer.move("pointer moves on the image", 700, 500)
+    moved = time.monotonic() - 0.25
+    session.expect(visible("rest-moved"), "moving the pointer on the image did not show the settings panel")
+    time.sleep(max(0.0, moved + REST - 0.8 - time.monotonic()))
+    session.expect(visible("rest-before"), "the settings panel hid before {} s of rest".format(REST))
+    time.sleep(max(0.0, moved + REST + 0.3 - time.monotonic()))
+    session.expect(not visible("rest-after"), "the settings panel did not hide after {} s of rest".format(REST))
+    viewer.move("pointer moves on the image (2)", 720, 520)
+    viewer.move("pointer onto the panel", *viewer.at(60, 20))
+    time.sleep(REST + 0.6)
+    session.expect(visible("rest-on-panel"), "the settings panel hid while the pointer rested on it")
+    viewer.move("pointer leaves the panel", 700, 500)
+    time.sleep(REST + 0.3)
+    session.expect(not visible("rest-left"), "the settings panel did not hide after the pointer left it and rested")
+    viewer.drag("drag the image (panel hidden)", 700, 500, 600, 520, moves=6)
+    session.expect(not visible("rest-drag"), "dragging the image showed the settings panel")
     viewer.close()
 
 
@@ -226,7 +283,7 @@ def slideshow_part(session):
     session.expect(viewer.wait_event("image", timeout=20.0) is not None, "the image was not drawn")
     time.sleep(0.3)
     seen = len(viewer.events)
-    viewer.key("key S (start)", "s")
+    viewer.key("key F5 (start)", "F5")
     time.sleep(3.0)
     shown = [fields for kind, fields in viewer.events[seen:] if kind == "image"]
     session.expect(len(shown) >= 4, "the slideshow showed {} images in 3 s at 0.4 s".format(len(shown)))
@@ -242,7 +299,7 @@ def slideshow_part(session):
     time.sleep(1.2)
     session.expect([1 for kind, _ in viewer.events[seen:] if kind == "image"], "the slideshow did not continue")
     session.switch("key Right in the slideshow", "Right")
-    viewer.key("key S (stop)", "s")
+    viewer.key("key F5 (stop)", "F5")
     time.sleep(0.3)
     seen = len(viewer.events)
     time.sleep(1.2)
@@ -517,7 +574,7 @@ def slideshow_rules_part(session):
         viewer.wait_event("image", timeout=20.0)
         time.sleep(0.3)
         seen = len(viewer.events)
-        viewer.key("key S (animation, interval {} ms)".format(interval), "s")
+        viewer.key("key F5 (animation, interval {} ms)".format(interval), "F5")
         time.sleep((interval + held_ms) / 1000 + 1.5)
         shown = image_events(viewer, seen)
         session.expect(len(shown) == 2, "interval {} ms, Repeat off: {} images after the first, expected 2".format(interval, len(shown)))
@@ -540,7 +597,7 @@ def slideshow_rules_part(session):
         viewer.wait_event("image", timeout=20.0)
         time.sleep(0.3)
         seen = len(viewer.events)
-        viewer.key("key S (shuffle)", "s")
+        viewer.key("key F5 (shuffle)", "F5")
         time.sleep(1.8)
         order = ["{}x{}".format(fields["width"], fields["height"]) for fields in image_events(viewer, seen)]
         session.expect(sorted(order) == sorted(sizes[1:]), "Shuffle showed {}, expected each other image once".format(order))
@@ -552,7 +609,7 @@ def slideshow_rules_part(session):
     viewer.wait_event("image", timeout=20.0)
     time.sleep(0.3)
     viewer.open_panel()
-    viewer.key("key S (interval change)", "s")
+    viewer.key("key F5 (interval change)", "F5")
     viewer.drag("slider interval in the slideshow", *viewer.slider("interval", 0.7), *viewer.slider("interval", 0.0), moves=6)
     seen = len(viewer.events)
     time.sleep(1.5)
@@ -634,7 +691,7 @@ def trash_steps(session, work):
     viewer = session.start([str(folder / "a.png")], template, viewer_environment=environment)
     viewer.wait_event("image", timeout=20.0)
     time.sleep(0.3)
-    viewer.key("key S (trash)", "s")
+    viewer.key("key F5 (trash)", "F5")
     seen = len(viewer.events)
     press("key Delete (slideshow)", "Delete", "b.jpg")
     session.expect((trashed / "a.2.png").exists() or len(list(trashed.glob("a*.png"))) == 2, "the second a.png is not in the trash")
@@ -698,7 +755,7 @@ def main():
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         session = Session(options, work)
-        parts = (view_and_panel_part, slideshow_part, animation_part, failed_part, save_part, zoom_part, alpha_part,
+        parts = (view_and_panel_part, panel_rest_part, slideshow_part, animation_part, failed_part, save_part, zoom_part, alpha_part,
                  slideshow_rules_part, state_part, trash_part, dialog_part)
         try:
             for part in parts:

@@ -7,6 +7,7 @@ pub enum IconId {
     Options,
     Actions,
     SortBy,
+    WindowTitle,
     Brightness,
     Contrast,
     Effects,
@@ -146,6 +147,25 @@ static SORT_BY: IconPixels = pixels([
     ".BBBBB.WWWWWWWW.",
     "..BBB...........",
     "...B............",
+    "................",
+    "................",
+]);
+
+static WINDOW_TITLE: IconPixels = pixels([
+    "................",
+    "................",
+    ".GGGGGGGGGGGGGG.",
+    ".G.BBBBBBB....G.",
+    ".GGGGGGGGGGGGGG.",
+    ".G............G.",
+    ".G............G.",
+    ".G............G.",
+    ".G............G.",
+    ".G............G.",
+    ".G............G.",
+    ".G............G.",
+    ".GGGGGGGGGGGGGG.",
+    "................",
     "................",
     "................",
 ]);
@@ -652,6 +672,7 @@ pub fn icon(id: IconId) -> &'static IconPixels {
         IconId::Options => &OPTIONS,
         IconId::Actions => &ACTIONS,
         IconId::SortBy => &SORT_BY,
+        IconId::WindowTitle => &WINDOW_TITLE,
         IconId::Brightness => &BRIGHTNESS,
         IconId::Contrast => &CONTRAST,
         IconId::Effects => &EFFECTS,
@@ -687,10 +708,11 @@ mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
 
-    const ALL: [IconId; 30] = [
+    const ALL: [IconId; 31] = [
         IconId::Options,
         IconId::Actions,
         IconId::SortBy,
+        IconId::WindowTitle,
         IconId::Brightness,
         IconId::Contrast,
         IconId::Effects,

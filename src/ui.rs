@@ -1,4 +1,4 @@
-use crate::config::{Background, PANEL_WIDTH};
+use crate::config::{Background, PANEL_WIDTH, Title};
 use crate::icons::{ICON_SIZE, IconId, IconPixels, icon};
 use crate::loader::SortBy;
 use crate::render::{Rect, Target, blend_linear, fill};
@@ -68,6 +68,8 @@ pub enum Hit {
     Action(Action),
     SortField,
     SortChoice(SortBy),
+    TitleField,
+    TitleChoice(Title),
     Reset,
     Slider(Slider),
     Invert,
@@ -87,7 +89,7 @@ impl Hit {
     pub fn tooltip(self) -> Option<&'static str> {
         Some(match self {
             Hit::Toggle(Toggle::AlwaysOnTop) => "Always on Top",
-            Hit::Toggle(Toggle::Slideshow) => "Slideshow (S)",
+            Hit::Toggle(Toggle::Slideshow) => "Slideshow (F5)",
             Hit::Toggle(Toggle::Shuffle) => "Shuffle",
             Hit::Toggle(Toggle::Repeat) => "Repeat",
             Hit::Toggle(Toggle::Fullscreen) => "Fullscreen (F11)",
@@ -210,8 +212,15 @@ pub struct Values {
     pub interval_ms: u64,
     pub background: Background,
     pub panel_width: u32,
-    pub sort_open: bool,
+    pub title: Title,
+    pub open_list: Option<List>,
     pub picker: Option<Picker>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum List {
+    SortBy,
+    WindowTitle,
 }
 
 enum Kind {
@@ -292,6 +301,23 @@ impl Builder {
         }
     }
 
+    fn list_field(&mut self, top: i32, hit: Hit, text: &'static str, open: bool) -> Rect {
+        let rect = self.rect(CONTROL_X, top + (BUTTON_ROW - FIELD) / 2, self.control_width(), FIELD);
+        self.widgets.push(Widget { rect, hit, kind: Kind::Field { text: text.to_string(), drop_down: true, active: open } });
+        rect
+    }
+
+    fn choices(&mut self, field: Rect, choices: impl Iterator<Item = (Hit, &'static str, bool)>) {
+        for (index, (hit, text, chosen)) in choices.enumerate() {
+            let rect = Rect {
+                y0: field.y1 + index as i32 * FIELD * self.scale,
+                y1: field.y1 + (index as i32 + 1) * FIELD * self.scale,
+                ..field
+            };
+            self.widgets.push(Widget { rect, hit, kind: Kind::Choice { text, chosen } });
+        }
+    }
+
     fn slider(&mut self, top: i32, slider: Slider, position: f64) {
         let rect = self.rect(CONTROL_X, top, self.control_width(), SLIDER_ROW);
         self.widgets.push(Widget { rect, hit: Hit::Slider(slider), kind: Kind::Slider { position } });
@@ -330,12 +356,9 @@ impl Layout {
             (IconId::Save, Hit::Action(Action::Save), false),
         ]);
         let top = b.row(IconId::SortBy, "Sort By", BUTTON_ROW);
-        let sort_field = b.rect(CONTROL_X, top + (BUTTON_ROW - FIELD) / 2, b.control_width(), FIELD);
-        b.widgets.push(Widget {
-            rect: sort_field,
-            hit: Hit::SortField,
-            kind: Kind::Field { text: values.sort_by.label().to_string(), drop_down: true, active: values.sort_open },
-        });
+        let sort_field = b.list_field(top, Hit::SortField, values.sort_by.label(), values.open_list == Some(List::SortBy));
+        let top = b.row(IconId::WindowTitle, "Window Title", BUTTON_ROW);
+        let title_field = b.list_field(top, Hit::TitleField, values.title.label(), values.open_list == Some(List::WindowTitle));
         b.separator(6, 5);
 
         let reset = b.rect(b.width - PAD_RIGHT - RESET_WIDTH, b.y + 2, RESET_WIDTH, FIELD);
@@ -377,19 +400,14 @@ impl Layout {
         ]);
         b.y += 9;
 
-        if values.sort_open {
-            for (index, choice) in SortBy::ALL.into_iter().enumerate() {
-                let rect = Rect {
-                    y0: sort_field.y1 + index as i32 * FIELD * scale,
-                    y1: sort_field.y1 + (index as i32 + 1) * FIELD * scale,
-                    ..sort_field
-                };
-                b.widgets.push(Widget {
-                    rect,
-                    hit: Hit::SortChoice(choice),
-                    kind: Kind::Choice { text: choice.label(), chosen: choice == values.sort_by },
-                });
+        match values.open_list {
+            Some(List::SortBy) => {
+                b.choices(sort_field, SortBy::ALL.into_iter().map(|choice| (Hit::SortChoice(choice), choice.label(), choice == values.sort_by)));
             }
+            Some(List::WindowTitle) => {
+                b.choices(title_field, Title::ALL.into_iter().map(|choice| (Hit::TitleChoice(choice), choice.label(), choice == values.title)));
+            }
+            None => {}
         }
 
         let panel = Rect::new(origin_x, origin_y, width * scale, b.y * scale);
@@ -649,6 +667,58 @@ pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &st
     text_box(target, clip, text, x, y, &[(&notice, false, TEXT)], scale)
 }
 
+pub const SHORTCUTS: [(&str, &str); 17] = [
+    ("Right Arrow, D, W", "Next Image"),
+    ("Left Arrow, A, S", "Previous Image"),
+    ("+, Wheel Up", "Zoom In"),
+    ("-, Wheel Down", "Zoom Out"),
+    ("Drag", "Move Image"),
+    ("C", "Fit to Window"),
+    ("R", "Rotate Right"),
+    ("Shift+R", "Rotate Left"),
+    ("Ctrl+S", "Save"),
+    ("Delete", "Move to Trash"),
+    ("F5", "Slideshow"),
+    ("Space", "Pause, Continue"),
+    (",", "Previous Frame"),
+    (".", "Next Frame"),
+    ("F11", "Fullscreen"),
+    ("H", "Keyboard Shortcuts"),
+    ("Escape", "Quit"),
+];
+const HELP_TITLE: &str = "Keyboard Shortcuts";
+const HELP_LINE: i32 = 18;
+const HELP_GAP: i32 = 3;
+
+fn help_columns() -> (i32, i32) {
+    let longest = |texts: &mut dyn Iterator<Item = &str>| texts.map(|text| text.chars().count()).max().unwrap_or(0) as i32;
+    (longest(&mut SHORTCUTS.iter().map(|row| row.0)), longest(&mut SHORTCUTS.iter().map(|row| row.1)))
+}
+
+pub fn help_rect(window_width: u32, window_height: u32, scale: i32) -> Rect {
+    let (keys, actions) = help_columns();
+    let width = ((keys + HELP_GAP + actions) * NORMAL + 2 * DIALOG_PAD) * scale;
+    let height = (HEADING + SHORTCUTS.len() as i32 * HELP_LINE + DIALOG_PAD) * scale;
+    Rect::new((window_width as i32 - width) / 2, (window_height as i32 - height) / 2, width, height)
+}
+
+pub fn draw_help(target: &mut Target, clip: Rect, text: &mut Text, scale: i32) -> Rect {
+    let rect = help_rect(target.width as u32, target.height as u32, scale);
+    fill(target, rect.intersect(clip), PANEL);
+    outline(target, clip, rect, LINE, scale);
+    let advance = NORMAL * scale;
+    let left = rect.x0 + DIALOG_PAD * scale;
+    let baseline = |top: i32, height: i32| top + (height * scale + text::cap_height(advance)) / 2;
+    text.draw(target, clip, left, baseline(rect.y0 + 4 * scale, HEADING - 4), HELP_TITLE, advance, true, TEXT);
+    let (keys, _) = help_columns();
+    for (index, (key, action)) in SHORTCUTS.iter().enumerate() {
+        let line = baseline(rect.y0 + (HEADING + index as i32 * HELP_LINE) * scale, HELP_LINE);
+        text.draw(target, clip, left, line, key, advance, false, ACCENT);
+        text.draw(target, clip, left + (keys + HELP_GAP) * advance, line, action, advance, false, TEXT);
+    }
+    rect
+}
+
 pub fn notice_area(window_width: u32, window_height: u32, scale: i32) -> Rect {
     Rect::new(0, window_height as i32 - 64 * scale, window_width as i32, 48 * scale)
 }
@@ -784,7 +854,8 @@ mod tests {
             interval_ms: 5000,
             background: Background::Black,
             panel_width: PANEL_WIDTH,
-            sort_open: false,
+            title: Title::FileName,
+            open_list: None,
             picker: None,
         }
     }
@@ -891,9 +962,20 @@ mod tests {
 
     #[test]
     fn row_names_fit_before_the_controls() {
-        for name in ["Options", "Actions", "Sort By", "Brightness", "Contrast", "Effects", "Interval", "Transparency"] {
+        for name in ["Options", "Actions", "Sort By", "Window Title", "Brightness", "Contrast", "Effects", "Interval", "Transparency"] {
             assert!(NAME_X + text::width(name, NORMAL) <= CONTROL_X - 2, "{name}");
         }
+    }
+
+    #[test]
+    fn the_shortcut_page_fits_the_first_window_and_names_each_key_once() {
+        let rect = help_rect(800, 600, 1);
+        assert!(rect.x0 >= 0 && rect.y0 >= 0 && rect.x1 <= 800 && rect.y1 <= 600, "{rect:?}");
+        let mut keys: Vec<&str> = SHORTCUTS.iter().flat_map(|(keys, _)| keys.split(", ")).collect();
+        let count = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), count);
     }
 
     #[test]
