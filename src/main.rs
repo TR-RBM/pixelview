@@ -1,5 +1,7 @@
 mod app;
 mod avif;
+mod avif_boxes;
+mod avif_yuv;
 mod config;
 mod frame;
 mod icons;

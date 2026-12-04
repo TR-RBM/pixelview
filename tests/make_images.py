@@ -690,8 +690,9 @@ AVIF_KINDS = [
     ("444-8-full-ycgco", (96, 72), False, 1000, [100, 200, 300]),
     ("400-8-full-bt601", (96, 72), False, 1000, [100, 200, 300]),
     ("400-10-limited-bt601", (96, 72), False, 1000, [100, 200, 300]),
+    ("420-8-full-unspecified", (96, 72), False, 1000, [100, 200, 300]),
 ]
-MATRIX_CODES = {"bt709": 1, "bt601": 6, "bt2020": 9, "identity": 0, "ycgco": 8}
+MATRIX_CODES = {"bt709": 1, "bt601": 6, "bt2020": 9, "identity": 0, "ycgco": 8, "unspecified": 2}
 
 
 def make_avif_kinds(m: Manifest) -> None:
@@ -777,6 +778,7 @@ def photo(w: int, h: int, seed: int) -> Image.Image:
 
 PHOTO_SIZES = [(80, 60), (160, 120), (320, 240), (1280, 720), (1920, 1080), (4000, 3000), (8160, 6120)]
 PHOTO_PNG_SIZES = [(320, 240), (1920, 1080), (4000, 3000)]
+PHOTO_AVIF_SIZE = (4000, 3000)
 
 
 def make_photos(m: Manifest) -> None:
@@ -793,7 +795,11 @@ def make_photos(m: Manifest) -> None:
             if landscape in PHOTO_PNG_SIZES:
                 made = m.scratch(".png")
                 im.save(made)
-                m.add(made, f"photo-{w}x{h}.png", "PNG", (w, h), f"{MARKS}; {content}")
+                lossless = m.add(made, f"photo-{w}x{h}.png", "PNG", (w, h), f"{MARKS}; {content}")
+                if (w, h) == PHOTO_AVIF_SIZE:
+                    made = m.scratch(".avif")
+                    avifenc(made, [lossless], ["-q", "70", "-y", "420"])
+                    m.add(made, f"photo-{w}x{h}.avif", "AVIF", (w, h), f"{MARKS}; {content}")
             del im
     shown = photo(3000, 4000, 99)
     stored = stored_for_exif(shown, 6)
