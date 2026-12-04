@@ -1,0 +1,6 @@
+sort	order of the images in folder/ (notes.txt is skipped)
+Name (digits by value)	anim.gif bird.webp cat.bmp img1.png img2.png img10.png moon.jpg sun.tif tree.avif
+Name (character by character)	anim.gif bird.webp cat.bmp img1.png img10.png img2.png moon.jpg sun.tif tree.avif
+Date Modified (oldest first)	img10.png moon.jpg anim.gif tree.avif img2.png bird.webp sun.tif img1.png cat.bmp
+Size (smallest first)	bird.webp tree.avif img2.png moon.jpg img10.png img1.png sun.tif anim.gif cat.bmp
+Type (by file extension, then by name with digits by value)	tree.avif cat.bmp anim.gif moon.jpg img1.png img2.png img10.png sun.tif bird.webp
