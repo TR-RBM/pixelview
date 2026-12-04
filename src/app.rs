@@ -254,6 +254,7 @@ pub struct App {
     redraw_all: bool,
     redraw_overlays: bool,
     overlays_drawn: Rect,
+    fonts_warmed: bool,
 }
 
 impl App {
@@ -300,6 +301,7 @@ impl App {
             redraw_all: true,
             redraw_overlays: false,
             overlays_drawn: Rect::default(),
+            fonts_warmed: false,
         }
     }
 
@@ -1454,6 +1456,10 @@ impl App {
         };
         self.report_image &= !settled;
         self.timing.drawn(reported, (width, height), settled);
+        if !self.fonts_warmed && self.pending_path.is_none() {
+            self.fonts_warmed = true;
+            crate::text::warm();
+        }
         if self.settle {
             self.settle();
         }

@@ -34,3 +34,10 @@
 /// Shortens `text` to `columns` characters, keeping its end, which for a path is the file name.
 ```
 
+## refid: 192
+
+```text
+/// Reading both fonts takes about 8 ms. On a thread of its own after the first frame, the first
+/// text (the settings panel, a notice) does not wait for it.
+```
+

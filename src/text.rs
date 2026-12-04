@@ -25,6 +25,13 @@ fn fonts() -> &'static Fonts {
     })
 }
 
+/// refid: 192
+pub fn warm() {
+    std::thread::spawn(|| {
+        fonts();
+    });
+}
+
 struct Glyph {
     width: usize,
     height: usize,
