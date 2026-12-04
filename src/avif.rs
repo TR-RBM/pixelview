@@ -22,8 +22,7 @@ pub struct AvifInfo {
 const NO_SIZE: &str = "Image size is missing in the file header";
 const NO_SEQUENCE: &str = "Not an animated AVIF file";
 
-/// `irot` turns anti-clockwise by quarter turns, then `imir` exchanges top and bottom (0) or left
-/// and right (1); MIAF (ISO/IEC 23000-22) sets this order.
+/// refid: 70
 fn container_orient(turns: Option<u8>, mirror: Option<u8>) -> Orient {
     let mut orient = Orient::NORMAL;
     for _ in 0..turns.unwrap_or(0) {
@@ -83,7 +82,7 @@ pub fn probe(path: &Path) -> Result<AvifInfo, String> {
     probe_from(&mut file, len)
 }
 
-/// One track of the image sequence: where its samples lie in the file and how large its pictures are.
+/// refid: 71
 struct Samples {
     places: Vec<(u64, usize)>,
     width: u32,
@@ -99,8 +98,7 @@ fn is_av1(track: &Track) -> Option<(u32, u32)> {
     }
 }
 
-/// Walks the chunks of a track (`stco`) with their sample counts (`stsc`) and sample sizes (`stsz`).
-/// A sample holds at least one byte and shares none, so a track has at most `len` samples.
+/// refid: 72
 fn samples(track: &Track, len: u64) -> Result<Samples, String> {
     let (width, height) = is_av1(track).ok_or(DAMAGED)?;
     let (Some(stsc), Some(stco), Some(stsz)) = (&track.stsc, &track.stco, &track.stsz) else {
@@ -134,10 +132,7 @@ fn samples(track: &Track, len: u64) -> Result<Samples, String> {
     Ok(Samples { places, width, height })
 }
 
-/// The delay of each frame in milliseconds from the sample durations (`stts` runs of count and
-/// duration in units of `timescale` per second). Each frame starts at its exact time rounded to a
-/// whole millisecond, so the rounding does not add up over the animation. A frame of an animation
-/// lasts 1 ms or longer, because 0 stands for a still image.
+/// refid: 73
 fn delays(timescale: u64, runs: impl Iterator<Item = (u32, u32)>, frames: usize) -> Result<Vec<u32>, String> {
     let timescale = u128::from(timescale);
     if timescale == 0 {
@@ -170,7 +165,7 @@ fn decoder(samples: &Samples) -> Result<dav1d::Decoder, String> {
     dav1d::Decoder::with_settings(&settings).map_err(|error| format!("AV1 decoder cannot start ({error})"))
 }
 
-/// Feeds one sample to the decoder and returns the picture it holds.
+/// refid: 74
 fn decode<R: Read + Seek>(
     decoder: &mut dav1d::Decoder,
     file: &mut R,
@@ -351,8 +346,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images")
     }
 
-    /// The AVIF lines of the manifest. The files under large/ are not in Git; they count when the
-    /// generator has made them.
+    /// refid: 75
     fn manifest() -> Vec<Row> {
         let text = std::fs::read_to_string(images().join("manifest.tsv")).unwrap();
         let mut rows = Vec::new();
@@ -406,7 +400,7 @@ mod tests {
         }
     }
 
-    /// What the top-level boxes other than `mdat` take, with 8 bytes for the header of `mdat`.
+    /// refid: 76
     fn header_bytes(bytes: &[u8]) -> u64 {
         let mut at = 0;
         let mut total = 0;
@@ -441,7 +435,7 @@ mod tests {
         assert!(rows.iter().any(|row| row.path == "avif-exif-8-irot-0.avif" && row.orientation == 8));
     }
 
-    /// The image crate reads the stored pixels and the rotation from mp4parse, independent of the box reader here.
+    /// refid: 77
     #[test]
     fn probe_agrees_with_other_readers() {
         for row in manifest().iter().filter(|row| row.frames == 1) {
@@ -462,7 +456,7 @@ mod tests {
         }
     }
 
-    /// Looks up the four corner blocks of the shown picture in the stored pixels the image crate decodes.
+    /// refid: 78
     #[test]
     fn orientation_puts_the_marks_right() {
         let marks = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
@@ -504,7 +498,7 @@ mod tests {
         println!("{}", report.join("\n"));
     }
 
-    /// Offset of the width in the sample entry of the first track.
+    /// refid: 79
     fn sample_entry_width(bytes: &[u8]) -> usize {
         let find = |from: usize, word: &[u8]| from + bytes[from..].windows(4).position(|window| window == word).unwrap();
         find(find(find(0, b"moov"), b"stsd"), b"av01") + 4 + 24
@@ -596,7 +590,7 @@ mod tests {
         assert_eq!(delays(1, [(u32::MAX, u32::MAX)].into_iter(), 2), Ok(vec![u32::MAX, u32::MAX]));
     }
 
-    /// Frame durations in units of the timescale, and the timescale, as `avifdec --info` prints them.
+    /// refid: 80
     fn avifdec_durations(path: &Path) -> (Vec<u64>, u64) {
         let output = Command::new("avifdec").arg("--info").arg(path).output().expect("avifdec is not installed");
         let text = String::from_utf8(output.stdout).unwrap();
@@ -616,7 +610,7 @@ mod tests {
         (durations, timescale)
     }
 
-    /// Largest difference to the frames avifdec writes, in units of 1/257 of an 8-bit step.
+    /// refid: 81
     fn compare_with_avifdec(row: &Row, folder: &Path) -> u32 {
         let path = images().join(&row.path);
         let frames = frames_of(&read(row)).unwrap_or_else(|error| panic!("{}: {error}", row.path));
@@ -655,10 +649,7 @@ mod tests {
         largest
     }
 
-    /// avifdec writes 16-bit values here, computed in floating point with the same bilinear chroma
-    /// filter. Our 8-bit value is the exact value rounded: at most 1/2 step = 128.5/257 away. Theirs
-    /// is at most half a 16-bit step plus its float error (below half a 16-bit step) away. Both
-    /// are whole numbers, so they differ by at most 129/257 of an 8-bit step.
+    /// refid: 82
     const TOLERANCE: u32 = 129;
 
     #[test]

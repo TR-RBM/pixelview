@@ -8,13 +8,13 @@ pub enum Layout {
     I444,
 }
 
-/// How the three planes relate to R, G and B (ITU-T H.273, MatrixCoefficients).
+/// refid: 103
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Matrix {
-    /// The planes hold G, B and R.
+    /// refid: 104
     Identity,
     YCgCo,
-    /// Luma weights of red and blue as `kr / den` and `kb / den`.
+    /// refid: 105
     KrKb { kr: i64, kb: i64, den: i64 },
 }
 
@@ -25,8 +25,7 @@ impl Matrix {
     pub const SMPTE240: Matrix = Matrix::KrKb { kr: 212, kb: 87, den: 1000 };
     pub const BT2020: Matrix = Matrix::KrKb { kr: 2627, kb: 593, den: 10000 };
 
-    /// Weights of the two chroma values (blue-difference, red-difference) in R, G and B, each as
-    /// numerator and denominator.
+    /// refid: 106
     fn weights(self) -> [[(i128, i128); 2]; 3] {
         match self {
             Matrix::Identity => [[(0, 1); 2]; 3],
@@ -46,11 +45,11 @@ impl Matrix {
 
 pub struct Plane<'a> {
     pub data: &'a [u8],
-    /// Bytes from one row to the next.
+    /// refid: 107
     pub stride: usize,
 }
 
-/// One decoded picture. Samples above 8 bits are 16-bit values in the byte order of the machine.
+/// refid: 108
 pub struct Picture<'a> {
     pub width: usize,
     pub height: usize,
@@ -61,16 +60,16 @@ pub struct Picture<'a> {
     pub planes: [Plane<'a>; 3],
 }
 
-/// Fraction bits of the fixed-point weights.
+/// refid: 109
 const SHIFT: u32 = 40;
-/// Scale of the chroma values that go into the kernel: 9 + 3 + 3 + 1 of the bilinear filter.
+/// refid: 110
 const CHROMA_SCALE: i128 = 16;
 
 fn round_div(numerator: i128, denominator: i128) -> i64 {
     (2 * numerator + denominator).div_euclid(2 * denominator) as i64
 }
 
-/// Turns sample values into 8-bit R, G and B with integer arithmetic.
+/// refid: 111
 #[derive(Clone, Copy, Debug)]
 struct Kernel {
     luma_zero: i64,
@@ -101,12 +100,12 @@ impl Kernel {
         ((sum + (1 << (SHIFT - 1))) >> SHIFT).clamp(0, 255) as u8
     }
 
-    /// The 8-bit value of a luma, alpha or identity sample.
+    /// refid: 112
     fn luma(&self, sample: i64) -> u8 {
         Kernel::finish(self.luma_weight * (sample - self.luma_zero))
     }
 
-    /// R, G and B for a luma sample and two chroma values scaled by CHROMA_SCALE.
+    /// refid: 113
     fn rgb(&self, luma: i64, blue: i64, red: i64) -> [u8; 3] {
         let base = self.luma_weight * (luma - self.luma_zero);
         let (blue, red) = (blue - self.chroma_zero, red - self.chroma_zero);
@@ -130,7 +129,7 @@ fn load(plane: &Plane, row: usize, count: usize, wide: bool, out: &mut [i64]) ->
     Ok(())
 }
 
-/// The row beside `row` that the triangle filter mixes in for output line `line`.
+/// refid: 114
 fn neighbour(line: usize, row: usize, rows: usize) -> usize {
     if line == 0 {
         row
@@ -141,10 +140,7 @@ fn neighbour(line: usize, row: usize, rows: usize) -> usize {
     }
 }
 
-/// Fills `out` with one row of a chroma plane at full width, scaled by CHROMA_SCALE.
-///
-/// Subsampled chroma is spread with the triangle filter for chroma centred between the luma
-/// samples: weights 3/4 and 1/4 in each subsampled direction.
+/// refid: 115
 fn chroma_row(
     picture: &Picture,
     plane: &Plane,
@@ -185,7 +181,7 @@ fn check(picture: &Picture) -> Result<(), String> {
     Ok(())
 }
 
-/// Converts the lines from `first` on into `rows`, which holds whole lines of the output.
+/// refid: 116
 fn convert_rows(colour: &Picture, alpha: Option<&Picture>, first: usize, rows: &mut [u8]) -> Result<(), String> {
     let width = colour.width;
     let channels = if alpha.is_some() { 4 } else { 3 };
@@ -228,11 +224,10 @@ fn convert_rows(colour: &Picture, alpha: Option<&Picture>, first: usize, rows: &
     Ok(())
 }
 
-/// Pixels one thread converts at least. Starting a thread took as long as converting about 2400
-/// pixels where this was measured, so a band of this size spends about 1/7 of its time on the start.
+/// refid: 117
 const BAND_PIXELS: usize = 1 << 14;
 
-/// Converts a picture to 8-bit RGB, or to RGBA with the luma plane of `alpha` as straight alpha.
+/// refid: 118
 pub fn to_rgb(colour: &Picture, alpha: Option<&Picture>) -> Result<Vec<u8>, String> {
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
     to_rgb_on(threads, colour, alpha)
@@ -277,8 +272,7 @@ mod tests {
     const MATRICES: [Matrix; 6] =
         [Matrix::BT709, Matrix::FCC, Matrix::BT601, Matrix::SMPTE240, Matrix::BT2020, Matrix::YCgCo];
 
-    /// 255 times the normalised value of one channel as an exact fraction, from the equations of
-    /// ITU-T H.273 solved for R, G and B.
+    /// refid: 119
     fn exact(depth: u8, full_range: bool, matrix: Matrix, luma: i64, chroma: [i64; 2]) -> [(i128, i128); 3] {
         let step = 1i128 << (depth - 8);
         let peak = (1i128 << depth) - 1;
@@ -315,8 +309,7 @@ mod tests {
         [red, green, blue].map(|value| mul((255, 1), value))
     }
 
-    /// True if `got` is the clamped exact value rounded to an integer, give or take 2^-24. Each
-    /// weight is off by at most 2^-41 and meets inputs of at most 4095 + 2 * 32768 < 2^17 in sum.
+    /// refid: 120
     fn is_rounded(got: u8, value: (i128, i128)) -> bool {
         let (n, d) = value;
         assert!(d > 0);
@@ -426,8 +419,7 @@ mod tests {
         }
     }
 
-    /// With the YCgCo matrix at full range, luma 128 and Co at its middle, G is the spread Cg
-    /// value rounded to a whole number.
+    /// refid: 121
     fn spread(width: usize, height: usize, layout: Layout, chroma: &[u8]) -> Vec<i64> {
         let columns = if layout == Layout::I444 { width } else { width.div_ceil(2) };
         let rows = if layout == Layout::I420 { height.div_ceil(2) } else { height };

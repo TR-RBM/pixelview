@@ -18,7 +18,7 @@ fn damaged<T>() -> Result<T, String> {
     Err(DAMAGED.into())
 }
 
-/// Reads big-endian fields from a byte slice; a read past its end is the error DAMAGED.
+/// refid: 83
 struct Bytes<'a> {
     data: &'a [u8],
 }
@@ -57,7 +57,7 @@ impl<'a> Bytes<'a> {
         Ok([bytes[0], bytes[1], bytes[2], bytes[3]])
     }
 
-    /// The next box as its type and its body; None at the end of the slice.
+    /// refid: 84
     fn next_box(&mut self) -> Result<Option<(Kind, &'a [u8])>, String> {
         if self.data.is_empty() {
             return Ok(None);
@@ -89,19 +89,19 @@ fn find_box<'a>(data: &'a [u8], wanted: &Kind) -> Result<Option<&'a [u8]>, Strin
     Ok(None)
 }
 
-/// The top-level boxes a reader of the header needs, without the media data.
+/// refid: 85
 pub struct Scan {
     pub animation_brand: bool,
-    /// The `ftyp` box with its header.
+    /// refid: 86
     pub ftyp: Vec<u8>,
-    /// The body of the `meta` box.
+    /// refid: 87
     pub meta: Option<Vec<u8>>,
-    /// The `moov` box with its header.
+    /// refid: 88
     pub moov: Option<Vec<u8>>,
     pub moov_header: usize,
 }
 
-/// Walks the top-level boxes: reads `ftyp`, `meta` and `moov` and seeks over every other box.
+/// refid: 89
 pub fn scan<R: Read + Seek>(file: &mut R, len: u64) -> Result<Scan, String> {
     let mut scan = Scan { animation_brand: false, ftyp: Vec::new(), meta: None, moov: None, moov_header: 0 };
     let mut at = 0u64;
@@ -176,22 +176,22 @@ pub fn scan<R: Read + Seek>(file: &mut R, len: u64) -> Result<Scan, String> {
     Ok(scan)
 }
 
-/// Where the first extent of an item lies.
+/// refid: 90
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     File { offset: u64, length: u64 },
     Idat { offset: u64, length: u64 },
 }
 
-/// What the `meta` box says about the primary item.
+/// refid: 91
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Item {
     pub size: Option<(u32, u32)>,
-    /// `irot`: quarter turns anti-clockwise.
+    /// refid: 92
     pub turns: Option<u8>,
-    /// `imir`: 0 exchanges top and bottom, 1 exchanges left and right.
+    /// refid: 93
     pub mirror: Option<u8>,
-    /// End of the last byte of the primary item in the file, if it lies in the file.
+    /// refid: 94
     pub data_end: u64,
     pub exif: Option<Place>,
 }
@@ -241,7 +241,7 @@ fn read_iloc(body: &[u8]) -> Result<Vec<Location>, String> {
     Ok(items)
 }
 
-/// The ids of the items of type `Exif`.
+/// refid: 95
 fn read_iinf(body: &[u8]) -> Result<Vec<u32>, String> {
     let mut bytes = Bytes { data: body };
     let version = bytes.u8()?;
@@ -271,7 +271,7 @@ fn read_iinf(body: &[u8]) -> Result<Vec<u32>, String> {
     Ok(found)
 }
 
-/// The ids of the items that describe item `target` (reference type `cdsc`).
+/// refid: 96
 fn read_iref(body: &[u8], target: u32) -> Result<Vec<u32>, String> {
     let mut bytes = Bytes { data: body };
     let version = bytes.u8()?;
@@ -291,7 +291,7 @@ fn read_iref(body: &[u8], target: u32) -> Result<Vec<u32>, String> {
     Ok(found)
 }
 
-/// The indexes (from 1) into `ipco` of the properties of item `target`, in their order.
+/// refid: 97
 fn read_ipma(body: &[u8], target: u32) -> Result<Vec<usize>, String> {
     let mut bytes = Bytes { data: body };
     let version = bytes.u8()?;
@@ -312,7 +312,7 @@ fn read_ipma(body: &[u8], target: u32) -> Result<Vec<usize>, String> {
     Ok(found)
 }
 
-/// Sets the rotation and the mirror from the `irot` and `imir` boxes among `boxes`.
+/// refid: 98
 fn read_transforms<'a>(
     boxes: impl Iterator<Item = (Kind, &'a [u8])>,
     turns: &mut Option<u8>,
@@ -390,7 +390,7 @@ pub fn read_meta(meta: &[u8]) -> Result<Item, String> {
     Ok(item)
 }
 
-/// What the `moov` box says about the colour track of an image sequence.
+/// refid: 99
 #[derive(Debug, PartialEq, Eq)]
 pub struct Sequence {
     pub width: u32,
@@ -457,7 +457,7 @@ fn read_track(trak: &[u8]) -> Result<Option<Sequence>, String> {
     Ok(Some(Sequence { width, height, frames, turns, mirror }))
 }
 
-/// The first AV1 picture track of the `moov` box, given with its header.
+/// refid: 100
 pub fn read_moov(moov: &[u8], header: usize) -> Result<Option<Sequence>, String> {
     let mut boxes = Bytes { data: moov.get(header..).ok_or(DAMAGED)? };
     while let Some((kind, trak)) = boxes.next_box()? {
@@ -473,7 +473,7 @@ pub fn read_moov(moov: &[u8], header: usize) -> Result<Option<Sequence>, String>
 const TAG_ORIENTATION: u16 = 0x0112;
 const TYPE_SHORT: u16 = 3;
 
-/// Reads `count` bytes at `offset` of an item's first extent; None if they lie outside of it.
+/// refid: 101
 fn read_place<R: Read + Seek>(
     file: &mut R,
     len: u64,
@@ -516,7 +516,7 @@ fn read_place<R: Read + Seek>(
     }
 }
 
-/// The value of the orientation tag (1 to 8) in the first directory of an Exif item.
+/// refid: 102
 pub fn exif_orientation<R: Read + Seek>(
     file: &mut R,
     len: u64,
