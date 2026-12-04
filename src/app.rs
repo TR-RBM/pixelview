@@ -1,0 +1,1368 @@
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use winit::application::ApplicationHandler;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::platform::x11::WindowAttributesExtX11;
+use winit::window::{CursorIcon, Fullscreen, Window, WindowId, WindowLevel};
+
+use crate::config::{Config, INTERVAL_MIN_MS};
+use crate::frame::Frame;
+use crate::loader::{self, Entry, SortBy};
+use crate::orient::Orient;
+use crate::render::{self, Rect, Scene, Target, Tone, View};
+use crate::save::{self, SaveRequest, Saved};
+use crate::text::{self, Text};
+use crate::timing::Timing;
+use crate::tone::Adjust;
+use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, Picker, Slider, Toggle, Values};
+
+/// refid: 11
+const MEMORY_LIMIT: u64 = 1_000_000_000;
+/// refid: 12
+const ZOOM_STEP: f64 = 1.259_921_049_894_873_2;
+const HOT_CORNER: f64 = 48.0;
+const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+const NOTICE_TIME: Duration = Duration::from_secs(3);
+const WHEEL_PIXELS_PER_STEP: f64 = 15.0;
+
+pub enum Message {
+    Frame { job: u64, orient: Orient, frame: Frame },
+    Done { job: u64 },
+    Failed { job: u64, reason: String },
+    TooLarge { job: u64, width: u32, height: u32, bytes: u64 },
+    Folder { folder: PathBuf, entries: Vec<Entry> },
+    Saved { path: PathBuf, result: Result<Saved, String> },
+}
+
+/// refid: 13
+#[derive(Clone)]
+pub struct Outbox {
+    pub sender: Sender<Message>,
+    pub waker: Arc<OnceLock<EventLoopProxy<()>>>,
+}
+
+impl Outbox {
+    fn send(&self, message: Message) {
+        if self.sender.send(message).is_ok() {
+            if let Some(waker) = self.waker.get() {
+                let _ = waker.send_event(());
+            }
+        }
+    }
+}
+
+struct Job {
+    id: u64,
+    path: PathBuf,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn run_job(id: u64, path: PathBuf, approved: bool, cancel: Arc<AtomicBool>, outbox: Outbox) {
+    let probe = match loader::probe(&path) {
+        Ok(probe) => probe,
+        Err(reason) => return outbox.send(Message::Failed { job: id, reason }),
+    };
+    let too_large = |bytes| Message::TooLarge { job: id, width: probe.width, height: probe.height, bytes };
+    if !approved && probe.decoded_bytes() > MEMORY_LIMIT {
+        return outbox.send(too_large(probe.decoded_bytes()));
+    }
+    let mut total = 0u64;
+    let mut over_limit = false;
+    let result = loader::decode(&path, &mut |orient, frame| {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        total += frame.bytes() as u64;
+        if !approved && total > MEMORY_LIMIT {
+            over_limit = true;
+            return false;
+        }
+        outbox.send(Message::Frame { job: id, orient, frame });
+        true
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    outbox.send(match result {
+        _ if over_limit => too_large(total),
+        Ok(()) => Message::Done { job: id },
+        Err(reason) => Message::Failed { job: id, reason },
+    });
+}
+
+struct Image {
+    path: PathBuf,
+    frames: Vec<Frame>,
+    file_orient: Orient,
+    orient: Orient,
+    adjust: Adjust,
+    tone: Tone,
+    current: usize,
+    loading: bool,
+    playing: bool,
+    next_frame_at: Option<Instant>,
+    played_once: bool,
+}
+
+impl Image {
+    fn new(path: PathBuf, orient: Orient, frame: Frame) -> Image {
+        Image {
+            path,
+            frames: vec![frame],
+            file_orient: orient,
+            orient,
+            adjust: Adjust::default(),
+            tone: Tone::new(Adjust::default()),
+            current: 0,
+            loading: true,
+            playing: true,
+            next_frame_at: None,
+            played_once: false,
+        }
+    }
+
+    fn shown_size(&self) -> (u32, u32) {
+        let frame = &self.frames[self.current];
+        self.orient.shown_size(frame.width, frame.height)
+    }
+
+    fn animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+
+    fn set_adjust(&mut self, adjust: Adjust) {
+        self.adjust = adjust;
+        self.tone = Tone::new(adjust);
+    }
+}
+
+enum Content {
+    Empty,
+    Image(Image),
+    Failed { name: String, reason: String },
+}
+
+/// refid: 14
+struct Preload {
+    job: Job,
+    image: Option<Image>,
+    done: bool,
+    failed: bool,
+}
+
+struct Slideshow {
+    order: Vec<PathBuf>,
+    position: usize,
+    shown_at: Instant,
+    paused_after: Option<Duration>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Drag {
+    None,
+    Image,
+    Slider(Slider),
+    PanelEdge,
+    Widget(Hit),
+}
+
+struct Graphics {
+    window: Arc<Window>,
+    surface: softbuffer::Surface<Arc<Window>, Arc<Window>>,
+    size: (u32, u32),
+    scale: i32,
+}
+
+pub struct App {
+    config: Config,
+    stored_config: Config,
+    outbox: Outbox,
+    inbox: Receiver<Message>,
+    graphics: Option<Graphics>,
+    text: Text,
+    timing: Timing,
+
+    content: Content,
+    view: View,
+    zoomed: bool,
+    job: Option<Job>,
+    next_job: u64,
+    pending_path: Option<PathBuf>,
+    preload: Option<Preload>,
+    entries: Vec<Entry>,
+    folder: Option<PathBuf>,
+    slideshow: Option<Slideshow>,
+    report_image: bool,
+
+    pointer: Option<(f64, f64)>,
+    modifiers: ModifiersState,
+    drag: Drag,
+    panel_visible: bool,
+    sort_open: bool,
+    picker: Option<Picker>,
+    hover: Option<Hit>,
+    tooltip: Option<(&'static str, i32, i32)>,
+    tooltip_due: Option<Instant>,
+    dialog: Option<(Dialog, PathBuf)>,
+    notice: Option<(String, Instant)>,
+
+    redraw_all: bool,
+    redraw_overlays: bool,
+    overlays_drawn: Rect,
+    fonts_warm: bool,
+}
+
+impl App {
+    pub fn new(config: Config, outbox: Outbox, inbox: Receiver<Message>, timing: bool) -> App {
+        App {
+            stored_config: config.clone(),
+            config,
+            outbox,
+            inbox,
+            graphics: None,
+            text: Text::default(),
+            timing: Timing::new(timing),
+            content: Content::Empty,
+            view: View { scale: 1.0, x: 0.0, y: 0.0 },
+            zoomed: false,
+            job: None,
+            next_job: 1,
+            pending_path: None,
+            preload: None,
+            entries: Vec::new(),
+            folder: None,
+            slideshow: None,
+            report_image: false,
+            pointer: None,
+            modifiers: ModifiersState::empty(),
+            drag: Drag::None,
+            panel_visible: false,
+            sort_open: false,
+            picker: None,
+            hover: None,
+            tooltip: None,
+            tooltip_due: None,
+            dialog: None,
+            notice: None,
+            redraw_all: true,
+            redraw_overlays: false,
+            overlays_drawn: Rect::default(),
+            fonts_warm: false,
+        }
+    }
+
+    fn start_job(&mut self, path: &Path, approved: bool) -> Job {
+        let id = self.next_job;
+        self.next_job += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (thread_path, thread_cancel, outbox) = (path.to_path_buf(), cancel.clone(), self.outbox.clone());
+        std::thread::spawn(move || run_job(id, thread_path, approved, thread_cancel, outbox));
+        Job { id, path: path.to_path_buf(), cancel }
+    }
+
+    /// refid: 15
+    pub fn open(&mut self, path: &Path, approved: bool) {
+        self.dialog = None;
+        if let Some(preload) = self.preload.take_if(|preload| preload.job.path == path) {
+            if let Some(image) = preload.image {
+                self.job = (!preload.done).then_some(preload.job);
+                self.pending_path = None;
+                let mut image = image;
+                image.loading = !preload.done;
+                self.install(image);
+                return;
+            }
+            if !preload.failed {
+                self.pending_path = Some(path.to_path_buf());
+                self.job = Some(preload.job);
+                return;
+            }
+        }
+        self.preload = None;
+        self.pending_path = Some(path.to_path_buf());
+        self.job = Some(self.start_job(path, approved));
+    }
+
+    fn window_size(&self) -> (u32, u32) {
+        self.graphics.as_ref().map_or((0, 0), |graphics| graphics.size)
+    }
+
+    fn scale(&self) -> i32 {
+        self.graphics.as_ref().map_or(1, |graphics| graphics.scale)
+    }
+
+    fn image(&self) -> Option<&Image> {
+        match &self.content {
+            Content::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    fn image_mut(&mut self) -> Option<&mut Image> {
+        match &mut self.content {
+            Content::Image(image) => Some(image),
+            _ => None,
+        }
+    }
+
+    fn install(&mut self, image: Image) {
+        let path = image.path.clone();
+        self.content = Content::Image(image);
+        self.place_image();
+        self.report_image = true;
+        self.redraw_all = true;
+        self.set_title();
+        if let Some(slideshow) = &mut self.slideshow {
+            slideshow.shown_at = Instant::now();
+            if let Some(position) = slideshow.order.iter().position(|entry| *entry == path) {
+                slideshow.position = position;
+            }
+        }
+        if self.folder.as_deref() != path.parent() {
+            self.list_folder(&path);
+        }
+        self.preload_next();
+    }
+
+    fn set_title(&self) {
+        let Some(graphics) = &self.graphics else { return };
+        let name = match &self.content {
+            Content::Image(image) => image.path.file_name().map(|name| name.to_string_lossy().into_owned()),
+            Content::Failed { name, .. } => Some(name.clone()),
+            Content::Empty => None,
+        };
+        graphics.window.set_title(&name.map_or("pixelview".to_string(), |name| format!("{name} - pixelview")));
+    }
+
+    /// refid: 16
+    fn place_image(&mut self) {
+        let (window_w, window_h) = self.window_size();
+        let Some(image) = self.image() else { return };
+        let (width, height) = image.shown_size();
+        self.view = if self.zoomed {
+            View::centered(width, height, window_w, window_h, self.view.scale)
+        } else {
+            View::fit(width, height, window_w, window_h)
+        };
+    }
+
+    fn list_folder(&mut self, path: &Path) {
+        let Some(folder) = path.parent().map(Path::to_path_buf) else { return };
+        self.folder = Some(folder.clone());
+        self.entries.clear();
+        let outbox = self.outbox.clone();
+        std::thread::spawn(move || {
+            let entries = loader::list_folder(&folder);
+            outbox.send(Message::Folder { folder, entries });
+        });
+    }
+
+    fn current_path(&self) -> Option<PathBuf> {
+        self.pending_path.clone().or_else(|| self.image().map(|image| image.path.clone()))
+    }
+
+    fn ensure_entries(&mut self) {
+        if !self.entries.is_empty() {
+            return;
+        }
+        if let Some(folder) = self.folder.clone().or_else(|| self.current_path().and_then(|path| path.parent().map(Path::to_path_buf))) {
+            self.entries = loader::list_folder(&folder);
+            loader::sort_entries(&mut self.entries, self.config.sort_by);
+            self.folder = Some(folder);
+        }
+    }
+
+    /// refid: 17
+    fn neighbour(&mut self, offset: isize) -> Option<PathBuf> {
+        let current = self.current_path()?;
+        let step = |position: usize, len: usize| (position as isize + offset).rem_euclid(len as isize) as usize;
+        if let Some(slideshow) = &self.slideshow {
+            let position = slideshow.order.iter().position(|path| *path == current).unwrap_or(slideshow.position);
+            return slideshow.order.get(step(position, slideshow.order.len().max(1))).cloned();
+        }
+        self.ensure_entries();
+        if self.entries.is_empty() {
+            return None;
+        }
+        let position = self.entries.iter().position(|entry| entry.path == current);
+        let target = match position {
+            Some(position) => step(position, self.entries.len()),
+            None if offset > 0 => 0,
+            None => self.entries.len() - 1,
+        };
+        Some(self.entries[target].path.clone())
+    }
+
+    fn switch(&mut self, offset: isize) {
+        if let Some(path) = self.neighbour(offset) {
+            if Some(&path) != self.current_path().as_ref() {
+                self.open(&path, false);
+            }
+            if let Some(slideshow) = &mut self.slideshow {
+                slideshow.shown_at = Instant::now();
+            }
+        }
+    }
+
+    fn slideshow_order(&mut self) -> Vec<PathBuf> {
+        self.ensure_entries();
+        let mut order: Vec<PathBuf> = self.entries.iter().map(|entry| entry.path.clone()).collect();
+        if self.config.slideshow.shuffle {
+            fastrand::shuffle(&mut order);
+            if let Some(current) = self.current_path() {
+                if let Some(position) = order.iter().position(|path| *path == current) {
+                    order.swap(0, position);
+                }
+            }
+        }
+        order
+    }
+
+    fn rebuild_slideshow_order(&mut self) {
+        if self.slideshow.is_none() {
+            return;
+        }
+        let order = self.slideshow_order();
+        let current = self.current_path();
+        if let Some(slideshow) = &mut self.slideshow {
+            slideshow.position = current.and_then(|current| order.iter().position(|path| *path == current)).unwrap_or(0);
+            slideshow.order = order;
+        }
+        self.preload = None;
+        self.preload_next();
+    }
+
+    fn set_slideshow(&mut self, on: bool) {
+        if on == self.slideshow.is_some() {
+            return;
+        }
+        self.preload = None;
+        if on {
+            let order = self.slideshow_order();
+            if order.is_empty() {
+                return;
+            }
+            let current = self.current_path();
+            let position = current.and_then(|current| order.iter().position(|path| *path == current)).unwrap_or(0);
+            self.slideshow = Some(Slideshow { order, position, shown_at: Instant::now(), paused_after: None });
+            if let Some(image) = self.image_mut() {
+                image.playing = true;
+            }
+            self.preload_next();
+        } else {
+            self.slideshow = None;
+        }
+        self.redraw_overlays = true;
+    }
+
+    fn slideshow_next(&self) -> Option<PathBuf> {
+        let slideshow = self.slideshow.as_ref()?;
+        let next = slideshow.position + 1;
+        if next < slideshow.order.len() {
+            Some(slideshow.order[next].clone())
+        } else if self.config.slideshow.repeat && !self.config.slideshow.shuffle {
+            slideshow.order.first().cloned()
+        } else {
+            None
+        }
+    }
+
+    fn preload_next(&mut self) {
+        let Some(next) = self.slideshow_next() else { return };
+        if self.current_path().as_ref() == Some(&next) || self.preload.as_ref().is_some_and(|preload| preload.job.path == next) {
+            return;
+        }
+        let job = self.start_job(&next, false);
+        self.preload = Some(Preload { job, image: None, done: false, failed: false });
+    }
+
+    fn advance_slideshow(&mut self) {
+        let Some(slideshow) = &self.slideshow else { return };
+        let at_end = slideshow.position + 1 >= slideshow.order.len();
+        if at_end && !self.config.slideshow.repeat {
+            self.set_slideshow(false);
+            return;
+        }
+        if at_end && self.config.slideshow.shuffle {
+            let order = self.slideshow_order();
+            if let Some(slideshow) = &mut self.slideshow {
+                let last = slideshow.order.last().cloned();
+                slideshow.order = order;
+                if slideshow.order.len() > 1 && slideshow.order.first() == last.as_ref() {
+                    slideshow.order.swap(0, 1);
+                }
+                slideshow.position = slideshow.order.len() - 1;
+            }
+        }
+        let Some(slideshow) = &mut self.slideshow else { return };
+        let next = (slideshow.position + 1) % slideshow.order.len();
+        let path = slideshow.order[next].clone();
+        slideshow.position = next;
+        slideshow.shown_at = Instant::now();
+        if Some(&path) != self.current_path().as_ref() {
+            self.open(&path, false);
+        }
+    }
+
+    fn interval(&self) -> Duration {
+        Duration::from_millis(self.config.slideshow.interval_ms)
+    }
+
+    fn store_config(&mut self) {
+        if self.config != self.stored_config {
+            if let Err(reason) = self.config.store() {
+                self.notify(format!("Settings not saved: {reason}"));
+            }
+            self.stored_config = self.config.clone();
+        }
+    }
+
+    fn notify(&mut self, notice: String) {
+        self.notice = Some((notice, Instant::now() + NOTICE_TIME));
+        self.redraw_overlays = true;
+    }
+
+    fn values(&self) -> Values {
+        Values {
+            always_on_top: self.config.window.always_on_top,
+            slideshow: self.slideshow.is_some(),
+            shuffle: self.config.slideshow.shuffle,
+            repeat: self.config.slideshow.repeat,
+            fullscreen: self.config.window.fullscreen,
+            sort_by: self.config.sort_by,
+            adjust: self.image().map_or(Adjust::default(), |image| image.adjust),
+            interval_ms: self.config.slideshow.interval_ms,
+            background: self.config.window.background,
+            panel_width: self.config.window.panel_width,
+            sort_open: self.sort_open,
+            picker: self.picker.clone(),
+        }
+    }
+
+    fn layout(&self) -> Layout {
+        Layout::new(&self.values(), self.window_size().0, self.scale())
+    }
+
+    fn hit_at(&self, x: f64, y: f64) -> Option<Hit> {
+        if self.dialog.is_some() {
+            let (width, height) = self.window_size();
+            return DialogLayout::new(width, height, self.scale()).hit(x, y);
+        }
+        if self.panel_visible { self.layout().hit(x, y) } else { None }
+    }
+
+    fn set_fullscreen(&mut self, on: bool) {
+        self.config.window.fullscreen = on;
+        if let Some(graphics) = &self.graphics {
+            graphics.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+        }
+        self.redraw_overlays = true;
+    }
+
+    fn set_adjust(&mut self, change: impl FnOnce(&mut Adjust)) {
+        if let Some(image) = self.image_mut() {
+            let mut adjust = image.adjust;
+            change(&mut adjust);
+            if adjust != image.adjust {
+                image.set_adjust(adjust);
+                self.redraw_all = true;
+            }
+        }
+    }
+
+    fn rotate(&mut self, clockwise: bool) {
+        let (window_w, window_h) = self.window_size();
+        let Some(image) = self.image_mut() else { return };
+        let (old_w, old_h) = image.shown_size();
+        image.orient = if clockwise { image.orient.rotated_cw() } else { image.orient.rotated_ccw() };
+        let (new_w, new_h) = image.shown_size();
+        if self.zoomed {
+            let scale = self.view.scale;
+            self.view.x += (f64::from(old_w) - f64::from(new_w)) * scale / 2.0;
+            self.view.y += (f64::from(old_h) - f64::from(new_h)) * scale / 2.0;
+        } else {
+            self.view = View::fit(new_w, new_h, window_w, window_h);
+        }
+        self.redraw_all = true;
+    }
+
+    fn fit(&mut self) {
+        self.zoomed = false;
+        self.place_image();
+        self.redraw_all = true;
+    }
+
+    fn zoom(&mut self, steps: f64, anchor: Option<(f64, f64)>) {
+        let (window_w, window_h) = self.window_size();
+        let Some(image) = self.image() else { return };
+        let (width, height) = image.shown_size();
+        let least = 1.0 / f64::from(width.max(height));
+        let most = f64::from(window_w.max(window_h)).max(1.0);
+        let scale = (self.view.scale * ZOOM_STEP.powf(steps)).clamp(least.min(self.view.scale), most.max(self.view.scale));
+        let (x, y) = anchor.unwrap_or((f64::from(window_w) / 2.0, f64::from(window_h) / 2.0));
+        self.view = self.view.zoomed(scale, x, y);
+        self.zoomed = true;
+        self.redraw_all = true;
+    }
+
+    fn save(&mut self) {
+        let Some(image) = self.image() else { return };
+        let (path, file_orient, view_orient, adjust) = (image.path.clone(), image.file_orient, image.orient, image.adjust);
+        let outbox = self.outbox.clone();
+        std::thread::spawn(move || {
+            let result = save::save(&SaveRequest { path: &path, file_orient, view_orient, adjust });
+            outbox.send(Message::Saved { path, result });
+        });
+    }
+
+    fn toggle(&mut self, toggle: Toggle) {
+        match toggle {
+            Toggle::AlwaysOnTop => {
+                self.config.window.always_on_top = !self.config.window.always_on_top;
+                if let Some(graphics) = &self.graphics {
+                    let level = if self.config.window.always_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
+                    graphics.window.set_window_level(level);
+                }
+            }
+            Toggle::Slideshow => self.set_slideshow(self.slideshow.is_none()),
+            Toggle::Shuffle => {
+                self.config.slideshow.shuffle = !self.config.slideshow.shuffle;
+                self.rebuild_slideshow_order();
+            }
+            Toggle::Repeat => {
+                self.config.slideshow.repeat = !self.config.slideshow.repeat;
+                self.preload_next();
+            }
+            Toggle::Fullscreen => self.set_fullscreen(!self.config.window.fullscreen),
+        }
+        self.redraw_overlays = true;
+        self.store_config();
+    }
+
+    fn act(&mut self, action: Action) {
+        match action {
+            Action::FitToWindow => self.fit(),
+            Action::RotateLeft => self.rotate(false),
+            Action::RotateRight => self.rotate(true),
+            Action::Save => self.save(),
+        }
+    }
+
+    fn set_interval(&mut self, interval_ms: u64) {
+        self.config.slideshow.interval_ms = interval_ms.max(INTERVAL_MIN_MS);
+        self.redraw_overlays = true;
+        self.store_config();
+    }
+
+    fn set_sort(&mut self, sort_by: SortBy) {
+        self.config.sort_by = sort_by;
+        loader::sort_entries(&mut self.entries, sort_by);
+        self.rebuild_slideshow_order();
+        self.store_config();
+    }
+
+    fn click(&mut self, hit: Hit) {
+        match hit {
+            Hit::Toggle(toggle) => self.toggle(toggle),
+            Hit::Action(action) => self.act(action),
+            Hit::SortField => self.sort_open = !self.sort_open,
+            Hit::SortChoice(choice) => {
+                self.sort_open = false;
+                self.set_sort(choice);
+            }
+            Hit::Reset => self.set_adjust(|adjust| *adjust = Adjust::default()),
+            Hit::Invert => self.set_adjust(|adjust| adjust.invert = !adjust.invert),
+            Hit::IntervalField => {
+                self.picker = match self.picker {
+                    Some(_) => None,
+                    None => Some(Picker::new(self.config.slideshow.interval_ms)),
+                };
+            }
+            Hit::PickerUp(field) => {
+                if let Some(picker) = &mut self.picker {
+                    picker.step(field, true);
+                }
+            }
+            Hit::PickerDown(field) => {
+                if let Some(picker) = &mut self.picker {
+                    picker.step(field, false);
+                }
+            }
+            Hit::PickerValue(field) => {
+                if let Some(picker) = &mut self.picker {
+                    picker.focus = Some(field);
+                    picker.fresh = true;
+                }
+            }
+            Hit::PickerOk => self.apply_picker(),
+            Hit::Background(background) => {
+                self.config.window.background = background;
+                self.redraw_all = true;
+                self.store_config();
+            }
+            Hit::DialogOpen => {
+                if let Some((_, path)) = self.dialog.take() {
+                    self.open(&path, true);
+                }
+                self.redraw_all = true;
+            }
+            Hit::DialogCancel => {
+                self.dialog = None;
+                self.redraw_all = true;
+            }
+            Hit::Slider(_) | Hit::Panel | Hit::PanelEdge | Hit::Picker | Hit::Dialog => {}
+        }
+        self.redraw_overlays = true;
+    }
+
+    fn apply_picker(&mut self) {
+        if let Some(picker) = self.picker.take() {
+            self.set_interval(picker.interval_ms());
+        }
+    }
+
+    fn drag_slider(&mut self, slider: Slider, x: f64) {
+        let Some(position) = self.layout().slider_position(slider, x) else { return };
+        match slider {
+            Slider::Brightness => self.set_adjust(|adjust| adjust.brightness = ui::position_to_adjust(position)),
+            Slider::Contrast => self.set_adjust(|adjust| adjust.contrast = ui::position_to_adjust(position)),
+            Slider::Interval => self.set_interval(ui::position_to_interval(position)),
+        }
+        self.redraw_overlays = true;
+    }
+
+    fn step_slider(&mut self, slider: Slider, steps: i32) {
+        match slider {
+            Slider::Brightness => self.set_adjust(|adjust| adjust.brightness = (adjust.brightness + steps).clamp(-100, 100)),
+            Slider::Contrast => self.set_adjust(|adjust| adjust.contrast = (adjust.contrast + steps).clamp(-100, 100)),
+            Slider::Interval => {
+                let change = i64::from(steps) * ui::INTERVAL_STEP_MS as i64;
+                let interval = (self.config.slideshow.interval_ms as i64 + change).max(INTERVAL_MIN_MS as i64) as u64;
+                self.set_interval(interval);
+            }
+        }
+        self.redraw_overlays = true;
+    }
+
+    fn pointer_moved(&mut self, x: f64, y: f64) {
+        let previous = self.pointer.replace((x, y));
+        match self.drag {
+            Drag::Image => {
+                if let Some((old_x, old_y)) = previous {
+                    self.view.x += x - old_x;
+                    self.view.y += y - old_y;
+                    self.redraw_all = true;
+                }
+                return;
+            }
+            Drag::Slider(slider) => return self.drag_slider(slider, x),
+            Drag::PanelEdge => {
+                let width = self.layout().width_for_edge(x, self.window_size().0);
+                if width != self.config.window.panel_width {
+                    self.config.window.panel_width = width;
+                    self.redraw_overlays = true;
+                }
+                return;
+            }
+            Drag::Widget(_) | Drag::None => {}
+        }
+        let (window_w, _) = self.window_size();
+        let corner = HOT_CORNER * f64::from(self.scale());
+        if !self.panel_visible && self.dialog.is_none() && x >= f64::from(window_w) - corner && y < corner {
+            self.panel_visible = true;
+            self.redraw_overlays = true;
+        } else if self.panel_visible && self.picker.is_none() && !self.layout().hover_area().contains(x, y) {
+            self.hide_panel();
+        }
+        let hover = self.hit_at(x, y);
+        if hover != self.hover {
+            self.hover = hover;
+            self.redraw_overlays = true;
+            if let Some(graphics) = &self.graphics {
+                let cursor = if hover == Some(Hit::PanelEdge) { CursorIcon::EwResize } else { CursorIcon::Default };
+                graphics.window.set_cursor(cursor);
+            }
+        }
+        if self.tooltip.take().is_some() {
+            self.redraw_overlays = true;
+        }
+        self.tooltip_due = hover.and_then(Hit::tooltip).map(|_| Instant::now() + TOOLTIP_DELAY);
+    }
+
+    fn hide_panel(&mut self) {
+        self.panel_visible = false;
+        self.sort_open = false;
+        self.hover = None;
+        self.tooltip = None;
+        self.tooltip_due = None;
+        self.redraw_overlays = true;
+    }
+
+    fn pointer_left(&mut self) {
+        self.pointer = None;
+        if self.drag != Drag::None {
+            return;
+        }
+        if self.panel_visible && self.picker.is_none() {
+            self.hide_panel();
+        }
+        if self.hover.take().is_some() || self.tooltip.take().is_some() {
+            self.redraw_overlays = true;
+        }
+        self.tooltip_due = None;
+    }
+
+    fn button(&mut self, pressed: bool) {
+        let Some((x, y)) = self.pointer else { return };
+        if pressed {
+            let hit = self.hit_at(x, y);
+            if self.sort_open && !matches!(hit, Some(Hit::SortChoice(_) | Hit::SortField)) {
+                self.sort_open = false;
+                self.redraw_overlays = true;
+            }
+            if self.tooltip.take().is_some() {
+                self.redraw_overlays = true;
+            }
+            self.tooltip_due = None;
+            self.drag = match hit {
+                Some(Hit::Slider(slider)) => {
+                    self.drag_slider(slider, x);
+                    Drag::Slider(slider)
+                }
+                Some(Hit::PanelEdge) => Drag::PanelEdge,
+                Some(hit) => {
+                    self.redraw_overlays = true;
+                    Drag::Widget(hit)
+                }
+                None if self.dialog.is_some() => Drag::None,
+                None => Drag::Image,
+            };
+        } else {
+            let drag = std::mem::replace(&mut self.drag, Drag::None);
+            match drag {
+                Drag::Widget(hit) => {
+                    if self.hit_at(x, y) == Some(hit) {
+                        self.click(hit);
+                    }
+                    self.redraw_overlays = true;
+                }
+                Drag::PanelEdge => self.store_config(),
+                Drag::Slider(_) | Drag::Image | Drag::None => {}
+            }
+            self.pointer_moved(x, y);
+        }
+    }
+
+    fn wheel(&mut self, steps: f64) {
+        let Some((x, y)) = self.pointer else { return };
+        match self.hit_at(x, y) {
+            Some(Hit::Slider(slider)) => self.step_slider(slider, steps.signum() as i32 * steps.abs().ceil() as i32),
+            Some(_) => {}
+            None if self.dialog.is_some() => {}
+            None => self.zoom(steps, Some((x, y))),
+        }
+    }
+
+    fn toggle_pause(&mut self) {
+        let now = Instant::now();
+        if let Some(slideshow) = &mut self.slideshow {
+            let paused = match slideshow.paused_after.take() {
+                Some(elapsed) => {
+                    slideshow.shown_at = now - elapsed;
+                    false
+                }
+                None => {
+                    slideshow.paused_after = Some(now - slideshow.shown_at);
+                    true
+                }
+            };
+            if let Some(image) = self.image_mut() {
+                image.playing = !paused;
+                image.next_frame_at = None;
+            }
+        } else if let Some(image) = self.image_mut() {
+            if image.animated() {
+                image.playing = !image.playing;
+                image.next_frame_at = None;
+            }
+        }
+    }
+
+    fn step_frame(&mut self, offset: isize) {
+        if let Some(image) = self.image_mut() {
+            if image.animated() {
+                image.playing = false;
+                image.next_frame_at = None;
+                image.current = (image.current as isize + offset).rem_euclid(image.frames.len() as isize) as usize;
+                self.redraw_all = true;
+            }
+        }
+    }
+
+    fn key(&mut self, key: &Key, event_loop: &ActiveEventLoop) {
+        let control = self.modifiers.control_key();
+        let shift = self.modifiers.shift_key();
+        if let Some(picker) = self.picker.as_mut().filter(|picker| picker.focus.is_some()) {
+            let handled = match key {
+                Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_digit() => {
+                    picker.type_digit(u64::from(text.as_bytes()[0] - b'0'));
+                    true
+                }
+                Key::Named(NamedKey::Backspace) => {
+                    picker.erase_digit();
+                    true
+                }
+                Key::Named(NamedKey::Tab) => {
+                    picker.focus_next();
+                    true
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.apply_picker();
+                    true
+                }
+                _ => false,
+            };
+            if handled {
+                self.redraw_overlays = true;
+                return;
+            }
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => self.quit(event_loop),
+            Key::Named(NamedKey::F11) => {
+                self.set_fullscreen(!self.config.window.fullscreen);
+                self.store_config();
+            }
+            Key::Named(NamedKey::ArrowRight) => self.switch(1),
+            Key::Named(NamedKey::ArrowLeft) => self.switch(-1),
+            Key::Named(NamedKey::Space) => self.toggle_pause(),
+            Key::Character(text) => match text.to_lowercase().as_str() {
+                "," => self.step_frame(-1),
+                "." => self.step_frame(1),
+                "+" => self.zoom(1.0, None),
+                "-" => self.zoom(-1.0, None),
+                "c" if !control => self.fit(),
+                "r" if !control => self.rotate(!shift),
+                "s" if control => self.save(),
+                "s" => {
+                    self.set_slideshow(self.slideshow.is_none());
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        self.store_config();
+        event_loop.exit();
+    }
+
+    fn receive(&mut self) {
+        while let Ok(message) = self.inbox.try_recv() {
+            match message {
+                Message::Frame { job, orient, frame } => {
+                    if let Some(preload) = self.preload.as_mut().filter(|preload| preload.job.id == job) {
+                        match &mut preload.image {
+                            Some(image) => image.frames.push(frame),
+                            None => preload.image = Some(Image::new(preload.job.path.clone(), orient, frame)),
+                        }
+                    } else if self.job.as_ref().is_some_and(|current| current.id == job) {
+                        if let Some(path) = self.pending_path.take() {
+                            self.install(Image::new(path, orient, frame));
+                        } else if let Some(image) = self.image_mut() {
+                            image.frames.push(frame);
+                        }
+                    }
+                }
+                Message::Done { job } => {
+                    if let Some(preload) = self.preload.as_mut().filter(|preload| preload.job.id == job) {
+                        preload.done = true;
+                    } else if self.job.as_ref().is_some_and(|current| current.id == job) {
+                        self.job = None;
+                        if let Some(image) = self.image_mut() {
+                            image.loading = false;
+                        }
+                    }
+                }
+                Message::Failed { job, reason } => {
+                    if let Some(preload) = self.preload.as_mut().filter(|preload| preload.job.id == job) {
+                        preload.failed = true;
+                    } else if let Some(current) = self.job.take_if(|current| current.id == job) {
+                        if self.pending_path.take().is_some() {
+                            let name = current.path.file_name().map_or_else(|| current.path.to_string_lossy(), |name| name.to_string_lossy());
+                            self.content = Content::Failed { name: name.into_owned(), reason };
+                            self.set_title();
+                            if self.folder.as_deref() != current.path.parent() {
+                                self.list_folder(&current.path);
+                            }
+                            if let Some(slideshow) = &mut self.slideshow {
+                                slideshow.shown_at = Instant::now();
+                            }
+                            self.preload_next();
+                        } else if let Some(image) = self.image_mut() {
+                            image.loading = false;
+                            self.notify(reason);
+                        }
+                        self.redraw_all = true;
+                    }
+                }
+                Message::TooLarge { job, width, height, bytes } => {
+                    if let Some(preload) = self.preload.as_mut().filter(|preload| preload.job.id == job) {
+                        preload.failed = true;
+                    } else if let Some(current) = self.job.take_if(|current| current.id == job) {
+                        self.pending_path = None;
+                        self.content = Content::Empty;
+                        self.set_title();
+                        let dialog = Dialog { path: current.path.to_string_lossy().into_owned(), width, height, bytes };
+                        self.dialog = Some((dialog, current.path.clone()));
+                        self.hide_panel();
+                        if let Some(slideshow) = &mut self.slideshow {
+                            slideshow.paused_after.get_or_insert(Duration::ZERO);
+                        }
+                        self.redraw_all = true;
+                    }
+                }
+                Message::Folder { folder, mut entries } => {
+                    if self.folder.as_ref() == Some(&folder) {
+                        loader::sort_entries(&mut entries, self.config.sort_by);
+                        self.entries = entries;
+                    }
+                }
+                Message::Saved { path, result } => match result {
+                    Ok(Saved::Unchanged) => self.notify("No changes".into()),
+                    Ok(Saved::OrientationTag) => {
+                        if let Some(image) = self.image_mut().filter(|image| image.path == path) {
+                            image.file_orient = image.orient;
+                        }
+                        self.notify("Saved".into());
+                    }
+                    Ok(Saved::Pixels) => {
+                        if self.current_path().as_ref() == Some(&path) {
+                            self.pending_path = Some(path.clone());
+                            self.job = Some(self.start_job(&path, true));
+                        }
+                        self.notify("Saved".into());
+                    }
+                    Err(reason) => self.notify(reason),
+                },
+            }
+        }
+    }
+
+    /// refid: 18
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let mut wake: Option<Instant> = None;
+        let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |wake| wake.min(at)));
+
+        if let Some(due) = self.tooltip_due {
+            if now >= due {
+                self.tooltip_due = None;
+                if let (Some(tip), Some((x, y))) = (self.hover.and_then(Hit::tooltip), self.pointer) {
+                    self.tooltip = Some((tip, x as i32, y as i32));
+                    self.redraw_overlays = true;
+                }
+            } else {
+                sooner(due);
+            }
+        }
+        if let Some((_, until)) = &self.notice {
+            if now >= *until {
+                self.notice = None;
+                self.redraw_overlays = true;
+            } else {
+                sooner(*until);
+            }
+        }
+        let mut frame_changed = false;
+        if let Content::Image(image) = &mut self.content {
+            if image.playing && image.animated() {
+                let due = *image.next_frame_at.get_or_insert(now + Duration::from_millis(u64::from(image.frames[image.current].delay_ms)));
+                if now >= due {
+                    let next = image.current + 1;
+                    if next < image.frames.len() {
+                        image.current = next;
+                    } else if !image.loading {
+                        image.current = 0;
+                        image.played_once = true;
+                    }
+                    let delay = Duration::from_millis(u64::from(image.frames[image.current].delay_ms));
+                    let from = if now - due > delay { now } else { due };
+                    image.next_frame_at = Some(from + delay);
+                    frame_changed = true;
+                }
+                if let Some(at) = image.next_frame_at {
+                    sooner(at);
+                }
+            }
+        }
+        if frame_changed {
+            self.redraw_all = true;
+        }
+        if let Some(slideshow) = &self.slideshow {
+            if slideshow.paused_after.is_none() && self.pending_path.is_none() {
+                let due = slideshow.shown_at + self.interval();
+                let animation_runs = self.image().is_some_and(|image| (image.animated() || image.loading) && !image.played_once);
+                if now >= due && !animation_runs {
+                    self.advance_slideshow();
+                    if let Some(slideshow) = &self.slideshow {
+                        sooner(slideshow.shown_at + self.interval());
+                    }
+                } else if now < due {
+                    sooner(due);
+                }
+            }
+        }
+        wake
+    }
+
+    fn redraw(&mut self) {
+        let Some(graphics) = &mut self.graphics else { return };
+        let (width, height) = graphics.size;
+        let (Some(surface_w), Some(surface_h)) = (NonZeroU32::new(width), NonZeroU32::new(height)) else { return };
+        if graphics.surface.resize(surface_w, surface_h).is_err() {
+            return;
+        }
+        let Ok(mut buffer) = graphics.surface.buffer_mut() else { return };
+        let scale = graphics.scale;
+        let bounds = Rect::new(0, 0, width as i32, height as i32);
+
+        let values = Values {
+            always_on_top: self.config.window.always_on_top,
+            slideshow: self.slideshow.is_some(),
+            shuffle: self.config.slideshow.shuffle,
+            repeat: self.config.slideshow.repeat,
+            fullscreen: self.config.window.fullscreen,
+            sort_by: self.config.sort_by,
+            adjust: match &self.content {
+                Content::Image(image) => image.adjust,
+                _ => Adjust::default(),
+            },
+            interval_ms: self.config.slideshow.interval_ms,
+            background: self.config.window.background,
+            panel_width: self.config.window.panel_width,
+            sort_open: self.sort_open,
+            picker: self.picker.clone(),
+        };
+        let layout = self.panel_visible.then(|| Layout::new(&values, width, scale));
+        let dialog_layout = self.dialog.as_ref().map(|_| DialogLayout::new(width, height, scale));
+        let mut overlays = Rect::default();
+        if let Some(layout) = &layout {
+            overlays = overlays.union(layout.panel);
+        }
+        if let Some(dialog_layout) = &dialog_layout {
+            overlays = overlays.union(dialog_layout.rect);
+        }
+        if let Some((tip, x, y)) = self.tooltip {
+            overlays = overlays.union(ui::tooltip_rect(tip, x, y, width as i32, scale));
+        }
+        if self.notice.is_some() {
+            overlays = overlays.union(ui::notice_area(width, height, scale));
+        }
+        let message = matches!(self.content, Content::Failed { .. });
+        let clip = if self.redraw_all || message || buffer.age() != 1 {
+            bounds
+        } else {
+            overlays.union(self.overlays_drawn).intersect(bounds)
+        };
+        if clip.is_empty() {
+            self.redraw_overlays = false;
+            return;
+        }
+
+        let mut target = Target { pixels: &mut buffer, width: width as usize, height: height as usize };
+        let scene = match &self.content {
+            Content::Image(image) => Some(Scene { frame: &image.frames[image.current], orient: image.orient, view: self.view, tone: &image.tone }),
+            _ => None,
+        };
+        render::draw(&mut target, clip, scene.as_ref(), self.config.window.background);
+        if let Content::Failed { name, reason } = &self.content {
+            ui::draw_message(&mut target, clip, &mut self.text, name, reason, scale);
+        }
+        if let Some((notice, _)) = &self.notice {
+            ui::draw_notice(&mut target, clip, &mut self.text, notice, scale);
+        }
+        let pressed = match self.drag {
+            Drag::Widget(hit) => Some(hit),
+            Drag::Slider(slider) => Some(Hit::Slider(slider)),
+            _ => None,
+        };
+        if let Some(layout) = &layout {
+            layout.draw(&mut target, clip, &mut self.text, self.hover, pressed);
+        }
+        if let (Some(dialog_layout), Some((dialog, _))) = (&dialog_layout, &self.dialog) {
+            dialog_layout.draw(&mut target, clip, &mut self.text, dialog, self.hover, pressed);
+        }
+        if let Some((tip, x, y)) = self.tooltip {
+            ui::draw_tooltip(&mut target, clip, &mut self.text, tip, x, y, scale);
+        }
+
+        let damage = softbuffer::Rect {
+            x: clip.x0 as u32,
+            y: clip.y0 as u32,
+            width: NonZeroU32::new(clip.width() as u32).unwrap_or(NonZeroU32::MIN),
+            height: NonZeroU32::new(clip.height() as u32).unwrap_or(NonZeroU32::MIN),
+        };
+        graphics.window.pre_present_notify();
+        if buffer.present_with_damage(&[damage]).is_err() {
+            return;
+        }
+        self.overlays_drawn = overlays;
+        self.redraw_all = false;
+        self.redraw_overlays = false;
+        let reported = match &self.content {
+            Content::Image(image) if self.report_image => {
+                let frame = &image.frames[image.current];
+                Some((frame.width, frame.height))
+            }
+            _ => None,
+        };
+        self.report_image = false;
+        self.timing.drawn(reported);
+        if !self.fonts_warm {
+            self.fonts_warm = true;
+            std::thread::spawn(text::warm_up);
+        }
+    }
+
+    fn resized(&mut self, size: PhysicalSize<u32>) {
+        let Some(graphics) = &mut self.graphics else { return };
+        if graphics.size == (size.width, size.height) {
+            return;
+        }
+        graphics.size = (size.width, size.height);
+        if graphics.window.fullscreen().is_none() && !self.config.window.fullscreen {
+            self.config.window.width = Some(size.width);
+            self.config.window.height = Some(size.height);
+        }
+        if !self.zoomed {
+            self.place_image();
+        }
+        self.redraw_all = true;
+    }
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.graphics.is_some() {
+            return;
+        }
+        let state = &self.config.window;
+        let mut attributes = Window::default_attributes().with_title("pixelview");
+        attributes = WindowAttributesExtX11::with_name(attributes, "pixelview", "pixelview");
+        if let (Some(width), Some(height)) = (state.width, state.height) {
+            attributes = attributes.with_inner_size(PhysicalSize::new(width, height));
+        }
+        if let (Some(x), Some(y)) = (state.x, state.y) {
+            attributes = attributes.with_position(PhysicalPosition::new(x, y));
+        }
+        if state.fullscreen {
+            attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        if state.always_on_top {
+            attributes = attributes.with_window_level(WindowLevel::AlwaysOnTop);
+        }
+        let window = match event_loop.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                eprintln!("pixelview: {error}");
+                return event_loop.exit();
+            }
+        };
+        let surface = softbuffer::Context::new(window.clone()).and_then(|context| softbuffer::Surface::new(&context, window.clone()));
+        let surface = match surface {
+            Ok(surface) => surface,
+            Err(error) => {
+                eprintln!("pixelview: {error}");
+                return event_loop.exit();
+            }
+        };
+        let size = window.inner_size();
+        let scale = (window.scale_factor().round() as i32).max(1);
+        self.graphics = Some(Graphics { window, surface, size: (size.width, size.height), scale });
+        self.place_image();
+        self.set_title();
+        self.receive();
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
+        self.receive();
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _window: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => self.quit(event_loop),
+            WindowEvent::RedrawRequested => {
+                self.redraw_all = true;
+                self.redraw();
+            }
+            WindowEvent::Resized(size) => self.resized(size),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(graphics) = &mut self.graphics {
+                    graphics.scale = (scale_factor.round() as i32).max(1);
+                    self.redraw_all = true;
+                }
+            }
+            WindowEvent::Moved(position) => {
+                let windowed = self.graphics.as_ref().is_some_and(|graphics| graphics.window.fullscreen().is_none());
+                if windowed && !self.config.window.fullscreen {
+                    self.config.window.x = Some(position.x);
+                    self.config.window.y = Some(position.y);
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.timing.input("key");
+                self.key(&event.logical_key, event_loop);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.timing.input("pointer");
+                self.pointer_moved(position.x, position.y);
+            }
+            WindowEvent::CursorLeft { .. } => self.pointer_left(),
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                self.timing.input("button");
+                self.button(state == ElementState::Pressed);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.timing.input("wheel");
+                let steps = match delta {
+                    MouseScrollDelta::LineDelta(_, lines) => f64::from(lines),
+                    MouseScrollDelta::PixelDelta(position) => position.y / WHEEL_PIXELS_PER_STEP,
+                };
+                if steps != 0.0 {
+                    self.wheel(steps);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.receive();
+        let wake = self.tick(Instant::now());
+        if self.redraw_all || self.redraw_overlays {
+            self.redraw();
+        } else {
+            self.timing.forget_input();
+        }
+        event_loop.set_control_flow(match wake {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
+    }
+}

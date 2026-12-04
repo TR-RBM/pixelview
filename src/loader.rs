@@ -1,0 +1,324 @@
+use std::cmp::Ordering;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use image::codecs::gif::GifDecoder;
+use image::codecs::webp::WebPDecoder;
+use image::{AnimationDecoder, ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use serde::{Deserialize, Serialize};
+
+use crate::avif;
+use crate::frame::Frame;
+use crate::orient::Orient;
+
+pub const EXTENSIONS: [&str; 10] =
+    ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "ico"];
+
+const FORMATS: [ImageFormat; 8] = [
+    ImageFormat::Jpeg,
+    ImageFormat::Png,
+    ImageFormat::Gif,
+    ImageFormat::WebP,
+    ImageFormat::Bmp,
+    ImageFormat::Tiff,
+    ImageFormat::Avif,
+    ImageFormat::Ico,
+];
+
+pub const NOT_SUPPORTED: &str = "File format is not supported";
+
+pub fn has_supported_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+}
+
+#[derive(Clone, Copy)]
+pub struct Probe {
+    pub format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Probe {
+    /// refid: 19
+    pub fn decoded_bytes(&self) -> u64 {
+        u64::from(self.width) * u64::from(self.height) * 4
+    }
+}
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
+    let reader = ImageReader::open(path).map_err(text)?.with_guessed_format().map_err(text)?;
+    match reader.format() {
+        Some(format) if FORMATS.contains(&format) => Ok(reader),
+        _ => Err(NOT_SUPPORTED.into()),
+    }
+}
+
+/// refid: 20
+pub fn probe(path: &Path) -> Result<Probe, String> {
+    let reader = open(path)?;
+    let format = reader.format().ok_or(NOT_SUPPORTED)?;
+    let (width, height) = if format == ImageFormat::Avif {
+        let info = avif::probe(path)?;
+        (info.width, info.height)
+    } else {
+        reader.into_dimensions().map_err(text)?
+    };
+    Ok(Probe { format, width, height })
+}
+
+fn orient_of(decoder: &mut impl ImageDecoder) -> Orient {
+    decoder
+        .orientation()
+        .map(|orientation| Orient::from_exif(u16::from(orientation.to_exif())))
+        .unwrap_or_default()
+}
+
+/// refid: 21
+fn compact(mut frame: Frame) -> Frame {
+    if frame.channels != 4 || frame.data.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+        return frame;
+    }
+    let pixels = frame.data.len() / 4;
+    for index in 0..pixels {
+        frame.data.copy_within(index * 4..index * 4 + 3, index * 3);
+    }
+    frame.data.truncate(pixels * 3);
+    frame.data.shrink_to_fit();
+    frame.channels = 3;
+    frame
+}
+
+fn read_still(decoder: impl ImageDecoder) -> Result<Frame, String> {
+    let (width, height) = decoder.dimensions();
+    let frame = match decoder.color_type() {
+        color @ (ColorType::Rgb8 | ColorType::Rgba8) => {
+            let size = usize::try_from(decoder.total_bytes()).map_err(text)?;
+            let mut data = vec![0u8; size];
+            decoder.read_image(&mut data).map_err(text)?;
+            let channels = if color == ColorType::Rgb8 { 3 } else { 4 };
+            Frame { width, height, channels, data, delay_ms: 0 }
+        }
+        _ => {
+            let image = DynamicImage::from_decoder(decoder).map_err(text)?;
+            if image.color().has_alpha() {
+                Frame { width, height, channels: 4, data: image.into_rgba8().into_raw(), delay_ms: 0 }
+            } else {
+                Frame { width, height, channels: 3, data: image.into_rgb8().into_raw(), delay_ms: 0 }
+            }
+        }
+    };
+    Ok(compact(frame))
+}
+
+/// refid: 22
+fn frame_delay(delay: image::Delay) -> u32 {
+    let (numerator, denominator) = delay.numer_denom_ms();
+    let milliseconds = if denominator == 0 { 0 } else { numerator / denominator };
+    if milliseconds <= 10 { 100 } else { milliseconds }
+}
+
+fn read_frames<'a>(
+    decoder: impl AnimationDecoder<'a>,
+    orient: Orient,
+    sink: &mut dyn FnMut(Orient, Frame) -> bool,
+) -> Result<(), String> {
+    for frame in decoder.into_frames() {
+        let frame = frame.map_err(text)?;
+        let delay_ms = frame_delay(frame.delay());
+        let buffer = frame.into_buffer();
+        let (width, height) = buffer.dimensions();
+        let frame = compact(Frame { width, height, channels: 4, data: buffer.into_raw(), delay_ms });
+        if !sink(orient, frame) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// refid: 23
+pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Result<(), String> {
+    let reader = open(path)?;
+    match reader.format() {
+        Some(ImageFormat::Gif) => {
+            let decoder = GifDecoder::new(reader.into_inner()).map_err(text)?;
+            read_frames(decoder, Orient::NORMAL, sink)
+        }
+        Some(ImageFormat::WebP) => {
+            let mut decoder = WebPDecoder::new(reader.into_inner()).map_err(text)?;
+            let orient = orient_of(&mut decoder);
+            if decoder.has_animation() {
+                read_frames(decoder, orient, sink)
+            } else {
+                sink(orient, read_still(decoder)?);
+                Ok(())
+            }
+        }
+        Some(ImageFormat::Avif) => {
+            let info = avif::probe(path)?;
+            if info.animated {
+                avif::decode_sequence(path, &mut |frame| sink(info.orient, frame))
+            } else {
+                sink(info.orient, read_still(reader.into_decoder().map_err(text)?)?);
+                Ok(())
+            }
+        }
+        _ => {
+            let mut decoder = reader.into_decoder().map_err(text)?;
+            let orient = orient_of(&mut decoder);
+            sink(orient, read_still(decoder)?);
+            Ok(())
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortBy {
+    #[default]
+    Name,
+    DateModified,
+    Size,
+    Type,
+}
+
+impl SortBy {
+    pub const ALL: [SortBy; 4] = [SortBy::Name, SortBy::DateModified, SortBy::Size, SortBy::Type];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortBy::Name => "Name",
+            SortBy::DateModified => "Date Modified",
+            SortBy::Size => "Size",
+            SortBy::Type => "Type",
+        }
+    }
+}
+
+pub struct Entry {
+    pub path: PathBuf,
+    name: String,
+    extension: String,
+    modified: SystemTime,
+    size: u64,
+}
+
+fn digits_end(text: &[char], start: usize) -> usize {
+    let mut end = start;
+    while end < text.len() && text[end].is_ascii_digit() {
+        end += 1;
+    }
+    end
+}
+
+/// refid: 24
+pub fn natural_cmp(left: &str, right: &str) -> Ordering {
+    let a: Vec<char> = left.chars().flat_map(char::to_lowercase).collect();
+    let b: Vec<char> = right.chars().flat_map(char::to_lowercase).collect();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
+            let (end_a, end_b) = (digits_end(&a, i), digits_end(&b, j));
+            let number_a: Vec<char> = a[i..end_a].iter().copied().skip_while(|c| *c == '0').collect();
+            let number_b: Vec<char> = b[j..end_b].iter().copied().skip_while(|c| *c == '0').collect();
+            let order = number_a.len().cmp(&number_b.len()).then_with(|| number_a.cmp(&number_b));
+            if order != Ordering::Equal {
+                return order;
+            }
+            (i, j) = (end_a, end_b);
+        } else {
+            if a[i] != b[j] {
+                return a[i].cmp(&b[j]);
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    (a.len() - i).cmp(&(b.len() - j)).then_with(|| left.cmp(right))
+}
+
+/// refid: 25
+pub fn list_folder(folder: &Path) -> Vec<Entry> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !has_supported_extension(&path) {
+                return None;
+            }
+            let metadata = std::fs::metadata(&path).ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            Some(Entry {
+                name: path.file_name()?.to_string_lossy().into_owned(),
+                extension: path.extension()?.to_string_lossy().to_lowercase(),
+                modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                size: metadata.len(),
+                path,
+            })
+        })
+        .collect()
+}
+
+pub fn sort_entries(entries: &mut [Entry], sort_by: SortBy) {
+    entries.sort_by(|a, b| {
+        let by_name = || natural_cmp(&a.name, &b.name);
+        match sort_by {
+            SortBy::Name => by_name(),
+            SortBy::DateModified => a.modified.cmp(&b.modified).then_with(by_name),
+            SortBy::Size => a.size.cmp(&b.size).then_with(by_name),
+            SortBy::Type => a.extension.cmp(&b.extension).then_with(by_name),
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natural_order() {
+        let mut names = vec!["img10.png", "IMG2.png", "img1.png", "a.png", "img02.png", "B.png"];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(names, ["a.png", "B.png", "img1.png", "IMG2.png", "img02.png", "img10.png"]);
+    }
+
+    #[test]
+    fn natural_order_is_total() {
+        let names = ["a1", "a01", "A1", "a", "a1b", "a10", "a9", "", "1", "01"];
+        for x in names {
+            for y in names {
+                assert_eq!(natural_cmp(x, y), natural_cmp(y, x).reverse());
+                assert_eq!(natural_cmp(x, y) == Ordering::Equal, x == y);
+            }
+        }
+    }
+
+    #[test]
+    fn extensions() {
+        assert!(has_supported_extension(Path::new("a/b.JPG")));
+        assert!(has_supported_extension(Path::new("b.tiff")));
+        assert!(!has_supported_extension(Path::new("b.xyz")));
+        assert!(!has_supported_extension(Path::new("jpg")));
+    }
+
+    #[test]
+    fn opaque_alpha_is_dropped() {
+        let frame = Frame { width: 2, height: 1, channels: 4, data: vec![1, 2, 3, 255, 4, 5, 6, 255], delay_ms: 0 };
+        let frame = compact(frame);
+        assert_eq!((frame.channels, frame.data), (3, vec![1, 2, 3, 4, 5, 6]));
+        let frame = Frame { width: 2, height: 1, channels: 4, data: vec![1, 2, 3, 255, 4, 5, 6, 0], delay_ms: 0 };
+        assert_eq!(compact(frame).channels, 4);
+    }
+}

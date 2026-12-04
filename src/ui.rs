@@ -1,0 +1,882 @@
+use crate::config::{Background, PANEL_WIDTH};
+use crate::icons::{ICON_SIZE, IconId, IconPixels, icon};
+use crate::loader::SortBy;
+use crate::render::{Rect, Target, blend_linear, fill};
+use crate::text::{self, Text};
+use crate::tone::Adjust;
+
+pub const PANEL: u32 = 0x001E_2127;
+pub const FACE: u32 = 0x0035_3B47;
+pub const FACE_HOVER: u32 = 0x0045_4C5B;
+pub const LINE: u32 = 0x004A_5263;
+pub const TEXT: u32 = 0x00E4_E7EC;
+pub const TEXT_DIM: u32 = 0x009A_A3B2;
+pub const ACCENT: u32 = 0x005B_A4F5;
+
+pub const INTERVAL_SLIDER_MIN_MS: u64 = 100;
+pub const INTERVAL_SLIDER_MAX_MS: u64 = 600_000;
+pub const INTERVAL_STEP_MS: u64 = 100;
+
+const MARGIN: i32 = 8;
+const PAD_LEFT: i32 = 12;
+const PAD_RIGHT: i32 = 10;
+const NAME_X: i32 = 34;
+const CONTROL_X: i32 = 122;
+const ROW: i32 = 28;
+const HEADING: i32 = 26;
+const SEPARATOR: i32 = 9;
+const BUTTON: i32 = 20;
+const FIELD: i32 = 22;
+const KNOB: i32 = 6;
+const EDGE_GRIP: i32 = 4;
+const SMALL: i32 = 6;
+const NORMAL: i32 = 7;
+const LARGE: i32 = 9;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Toggle {
+    AlwaysOnTop,
+    Slideshow,
+    Shuffle,
+    Repeat,
+    Fullscreen,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    FitToWindow,
+    RotateLeft,
+    RotateRight,
+    Save,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Slider {
+    Brightness,
+    Contrast,
+    Interval,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hit {
+    Panel,
+    PanelEdge,
+    Toggle(Toggle),
+    Action(Action),
+    SortField,
+    SortChoice(SortBy),
+    Reset,
+    Slider(Slider),
+    Invert,
+    IntervalField,
+    PickerUp(usize),
+    PickerDown(usize),
+    PickerValue(usize),
+    PickerOk,
+    Picker,
+    Background(Background),
+    DialogOpen,
+    DialogCancel,
+    Dialog,
+}
+
+impl Hit {
+    pub fn tooltip(self) -> Option<&'static str> {
+        Some(match self {
+            Hit::Toggle(Toggle::AlwaysOnTop) => "Always on Top",
+            Hit::Toggle(Toggle::Slideshow) => "Slideshow (S)",
+            Hit::Toggle(Toggle::Shuffle) => "Shuffle",
+            Hit::Toggle(Toggle::Repeat) => "Repeat",
+            Hit::Toggle(Toggle::Fullscreen) => "Fullscreen (F11)",
+            Hit::Action(Action::FitToWindow) => "Fit to Window (C)",
+            Hit::Action(Action::RotateLeft) => "Rotate Left (Shift+R)",
+            Hit::Action(Action::RotateRight) => "Rotate Right (R)",
+            Hit::Action(Action::Save) => "Save (Ctrl+S)",
+            Hit::Invert => "Invert",
+            Hit::Background(background) => background.label(),
+            _ => return None,
+        })
+    }
+}
+
+/// refid: 53
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Picker {
+    pub values: [u64; 4],
+    pub focus: Option<usize>,
+    /// refid: 54
+    pub fresh: bool,
+}
+
+const PICKER_LIMITS: [u64; 4] = [u64::MAX / 3_600_000, 59, 59, 999];
+const PICKER_NAMES: [&str; 4] = ["Hours", "Minutes", "Seconds", "Milliseconds"];
+const PICKER_UNITS: [&str; 4] = ["h", "min", "s", "ms"];
+
+impl Picker {
+    pub fn new(interval_ms: u64) -> Picker {
+        Picker {
+            values: [interval_ms / 3_600_000, interval_ms / 60_000 % 60, interval_ms / 1000 % 60, interval_ms % 1000],
+            focus: None,
+            fresh: true,
+        }
+    }
+
+    pub fn interval_ms(&self) -> u64 {
+        self.values[0]
+            .saturating_mul(3_600_000)
+            .saturating_add(self.values[1] * 60_000 + self.values[2] * 1000 + self.values[3])
+    }
+
+    pub fn step(&mut self, field: usize, up: bool) {
+        let limit = PICKER_LIMITS[field];
+        let value = self.values[field];
+        self.values[field] = match (up, value) {
+            (true, value) if value >= limit => 0,
+            (true, value) => value + 1,
+            (false, 0) => if field == 0 { 0 } else { limit },
+            (false, value) => value - 1,
+        };
+        self.focus = Some(field);
+        self.fresh = true;
+    }
+
+    pub fn type_digit(&mut self, digit: u64) {
+        let Some(field) = self.focus else { return };
+        let base = if self.fresh { 0 } else { self.values[field] };
+        let value = base.saturating_mul(10).saturating_add(digit);
+        self.values[field] = if value > PICKER_LIMITS[field] { digit.min(PICKER_LIMITS[field]) } else { value };
+        self.fresh = false;
+    }
+
+    pub fn erase_digit(&mut self) {
+        if let Some(field) = self.focus {
+            self.values[field] /= 10;
+            self.fresh = false;
+        }
+    }
+
+    pub fn focus_next(&mut self) {
+        self.focus = Some(self.focus.map_or(0, |field| (field + 1) % 4));
+        self.fresh = true;
+    }
+}
+
+pub fn format_interval(interval_ms: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        interval_ms / 3_600_000,
+        interval_ms / 60_000 % 60,
+        interval_ms / 1000 % 60,
+        interval_ms % 1000
+    )
+}
+
+fn interval_ratio() -> f64 {
+    INTERVAL_SLIDER_MAX_MS as f64 / INTERVAL_SLIDER_MIN_MS as f64
+}
+
+/// refid: 55
+pub fn interval_to_position(interval_ms: u64) -> f64 {
+    let clamped = interval_ms.clamp(INTERVAL_SLIDER_MIN_MS, INTERVAL_SLIDER_MAX_MS);
+    (clamped as f64 / INTERVAL_SLIDER_MIN_MS as f64).ln() / interval_ratio().ln()
+}
+
+pub fn position_to_interval(position: f64) -> u64 {
+    let exact = INTERVAL_SLIDER_MIN_MS as f64 * interval_ratio().powf(position.clamp(0.0, 1.0));
+    let stepped = (exact / INTERVAL_STEP_MS as f64).round() as u64 * INTERVAL_STEP_MS;
+    stepped.clamp(INTERVAL_SLIDER_MIN_MS, INTERVAL_SLIDER_MAX_MS)
+}
+
+pub fn adjust_to_position(value: i32) -> f64 {
+    f64::from(value + 100) / 200.0
+}
+
+pub fn position_to_adjust(position: f64) -> i32 {
+    (position.clamp(0.0, 1.0) * 200.0).round() as i32 - 100
+}
+
+/// refid: 56
+pub struct Values {
+    pub always_on_top: bool,
+    pub slideshow: bool,
+    pub shuffle: bool,
+    pub repeat: bool,
+    pub fullscreen: bool,
+    pub sort_by: SortBy,
+    pub adjust: Adjust,
+    pub interval_ms: u64,
+    pub background: Background,
+    pub panel_width: u32,
+    pub sort_open: bool,
+    pub picker: Option<Picker>,
+}
+
+enum Kind {
+    IconButton { icon: IconId, marked: bool },
+    TextButton { text: &'static str, strong: bool },
+    Slider { position: f64 },
+    Field { text: String, drop_down: bool, active: bool },
+    Choice { text: &'static str, chosen: bool },
+    PickerValue { text: String, focused: bool },
+    Frame,
+}
+
+struct Widget {
+    rect: Rect,
+    hit: Hit,
+    kind: Kind,
+}
+
+enum Label {
+    Heading { text: &'static str, x: i32, baseline: i32 },
+    Row { icon: IconId, text: &'static str, row: Rect },
+    Small { text: &'static str, rect: Rect },
+    Large { text: &'static str, rect: Rect },
+    Line { rect: Rect },
+}
+
+pub struct Layout {
+    pub panel: Rect,
+    scale: i32,
+    widgets: Vec<Widget>,
+    labels: Vec<Label>,
+}
+
+struct Builder {
+    origin_x: i32,
+    origin_y: i32,
+    scale: i32,
+    width: i32,
+    y: i32,
+    widgets: Vec<Widget>,
+    labels: Vec<Label>,
+}
+
+impl Builder {
+    fn rect(&self, x: i32, y: i32, width: i32, height: i32) -> Rect {
+        Rect::new(self.origin_x + x * self.scale, self.origin_y + y * self.scale, width * self.scale, height * self.scale)
+    }
+
+    fn control_width(&self) -> i32 {
+        self.width - CONTROL_X - PAD_RIGHT
+    }
+
+    fn heading(&mut self, text: &'static str) {
+        let baseline = self.origin_y + (self.y + 18) * self.scale;
+        self.labels.push(Label::Heading { text, x: self.origin_x + PAD_LEFT * self.scale, baseline });
+        self.y += HEADING;
+    }
+
+    fn row(&mut self, icon: IconId, text: &'static str) -> i32 {
+        let row = self.rect(0, self.y, self.width, ROW);
+        self.labels.push(Label::Row { icon, text, row });
+        let top = self.y;
+        self.y += ROW;
+        top
+    }
+
+    fn separator(&mut self) {
+        let rect = self.rect(PAD_LEFT, self.y + SEPARATOR / 2, self.width - PAD_LEFT - PAD_RIGHT, 1);
+        let rect = Rect { y1: rect.y0 + 1, ..rect };
+        self.labels.push(Label::Line { rect });
+        self.y += SEPARATOR;
+    }
+
+    fn buttons(&mut self, top: i32, buttons: &[(IconId, Hit, bool)]) {
+        for (index, (icon, hit, marked)) in buttons.iter().enumerate() {
+            let rect = self.rect(CONTROL_X + index as i32 * (BUTTON + 1), top + (ROW - BUTTON) / 2, BUTTON, BUTTON);
+            self.widgets.push(Widget { rect, hit: *hit, kind: Kind::IconButton { icon: *icon, marked: *marked } });
+        }
+    }
+
+    fn slider(&mut self, top: i32, slider: Slider, position: f64) {
+        let rect = self.rect(CONTROL_X, top, self.control_width(), ROW);
+        self.widgets.push(Widget { rect, hit: Hit::Slider(slider), kind: Kind::Slider { position } });
+    }
+}
+
+pub fn panel_width_limits(window_width: u32, scale: i32) -> (u32, u32) {
+    let most = (window_width as i32 / scale - 2 * MARGIN).max(PANEL_WIDTH as i32) as u32;
+    (PANEL_WIDTH, most)
+}
+
+impl Layout {
+    pub fn new(values: &Values, window_width: u32, scale: i32) -> Layout {
+        let (least, most) = panel_width_limits(window_width, scale);
+        let width = values.panel_width.clamp(least, most) as i32;
+        let origin_x = window_width as i32 - (MARGIN + width) * scale;
+        let origin_y = MARGIN * scale;
+        let mut b = Builder { origin_x, origin_y, scale, width, y: 4, widgets: Vec::new(), labels: Vec::new() };
+
+        b.heading("General");
+        let top = b.row(IconId::Options, "Options");
+        let pick = |on: bool, on_icon: IconId, off_icon: IconId| if on { on_icon } else { off_icon };
+        b.buttons(top, &[
+            (pick(values.always_on_top, IconId::AlwaysOnTopOn, IconId::AlwaysOnTopOff), Hit::Toggle(Toggle::AlwaysOnTop), values.always_on_top),
+            (pick(values.slideshow, IconId::SlideshowOn, IconId::SlideshowOff), Hit::Toggle(Toggle::Slideshow), values.slideshow),
+            (pick(values.shuffle, IconId::ShuffleOn, IconId::ShuffleOff), Hit::Toggle(Toggle::Shuffle), values.shuffle),
+            (pick(values.repeat, IconId::RepeatOn, IconId::RepeatOff), Hit::Toggle(Toggle::Repeat), values.repeat),
+            (pick(values.fullscreen, IconId::FullscreenOn, IconId::FullscreenOff), Hit::Toggle(Toggle::Fullscreen), values.fullscreen),
+        ]);
+        let top = b.row(IconId::Actions, "Actions");
+        b.buttons(top, &[
+            (IconId::FitToWindow, Hit::Action(Action::FitToWindow), false),
+            (IconId::RotateLeft, Hit::Action(Action::RotateLeft), false),
+            (IconId::RotateRight, Hit::Action(Action::RotateRight), false),
+            (IconId::Save, Hit::Action(Action::Save), false),
+        ]);
+        let top = b.row(IconId::SortBy, "Sort By");
+        let sort_field = b.rect(CONTROL_X, top + (ROW - FIELD) / 2, b.control_width(), FIELD);
+        b.widgets.push(Widget {
+            rect: sort_field,
+            hit: Hit::SortField,
+            kind: Kind::Field { text: values.sort_by.label().to_string(), drop_down: true, active: values.sort_open },
+        });
+        b.separator();
+
+        let reset = b.rect(b.width - PAD_RIGHT - 48, b.y + 3, 48, BUTTON);
+        b.widgets.push(Widget { rect: reset, hit: Hit::Reset, kind: Kind::TextButton { text: "Reset", strong: false } });
+        b.heading("Adjustments");
+        let top = b.row(IconId::Brightness, "Brightness");
+        b.slider(top, Slider::Brightness, adjust_to_position(values.adjust.brightness));
+        let top = b.row(IconId::Contrast, "Contrast");
+        b.slider(top, Slider::Contrast, adjust_to_position(values.adjust.contrast));
+        b.separator();
+
+        let top = b.row(IconId::Effects, "Effects");
+        b.buttons(top, &[(IconId::Invert, Hit::Invert, values.adjust.invert)]);
+        b.separator();
+
+        b.heading("Slideshow");
+        let top = b.row(IconId::Interval, "Interval");
+        b.slider(top, Slider::Interval, interval_to_position(values.interval_ms));
+        let field = b.rect(CONTROL_X, b.y, b.control_width(), FIELD);
+        b.widgets.push(Widget {
+            rect: field,
+            hit: Hit::IntervalField,
+            kind: Kind::Field { text: format_interval(values.interval_ms), drop_down: false, active: values.picker.is_some() },
+        });
+        b.y += FIELD + 4;
+        if let Some(picker) = &values.picker {
+            b.picker(picker);
+        }
+        b.separator();
+
+        let top = b.row(IconId::Transparency, "Transparency");
+        let chosen = |background: Background| values.background == background;
+        b.buttons(top, &[
+            (IconId::BackgroundBlack, Hit::Background(Background::Black), chosen(Background::Black)),
+            (IconId::BackgroundGray, Hit::Background(Background::Gray), chosen(Background::Gray)),
+            (IconId::BackgroundWhite, Hit::Background(Background::White), chosen(Background::White)),
+            (IconId::BackgroundCheckerboard, Hit::Background(Background::Checkerboard), chosen(Background::Checkerboard)),
+        ]);
+        b.y += 6;
+
+        if values.sort_open {
+            for (index, choice) in SortBy::ALL.into_iter().enumerate() {
+                let rect = Rect {
+                    y0: sort_field.y1 + index as i32 * FIELD * scale,
+                    y1: sort_field.y1 + (index as i32 + 1) * FIELD * scale,
+                    ..sort_field
+                };
+                b.widgets.push(Widget {
+                    rect,
+                    hit: Hit::SortChoice(choice),
+                    kind: Kind::Choice { text: choice.label(), chosen: choice == values.sort_by },
+                });
+            }
+        }
+
+        let panel = Rect::new(origin_x, origin_y, width * scale, b.y * scale);
+        Layout { panel, scale, widgets: b.widgets, labels: b.labels }
+    }
+
+    /// refid: 57
+    pub fn hover_area(&self) -> Rect {
+        Rect { x0: self.panel.x0 - EDGE_GRIP * self.scale, y0: 0, x1: self.panel.x1 + MARGIN * self.scale, y1: self.panel.y1 }
+    }
+
+    pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
+        if let Some(widget) = self.widgets.iter().rev().find(|widget| !matches!(widget.kind, Kind::Frame) && widget.rect.contains(x, y)) {
+            return Some(widget.hit);
+        }
+        let grip = Rect { x0: self.panel.x0 - EDGE_GRIP * self.scale, x1: self.panel.x0 + EDGE_GRIP * self.scale, ..self.panel };
+        if grip.contains(x, y) {
+            return Some(Hit::PanelEdge);
+        }
+        if let Some(widget) = self.widgets.iter().find(|widget| matches!(widget.kind, Kind::Frame) && widget.rect.contains(x, y)) {
+            return Some(widget.hit);
+        }
+        self.panel.contains(x, y).then_some(Hit::Panel)
+    }
+
+    /// refid: 58
+    pub fn slider_position(&self, slider: Slider, x: f64) -> Option<f64> {
+        let widget = self.widgets.iter().find(|widget| widget.hit == Hit::Slider(slider))?;
+        let (from, to) = knob_range(widget.rect, self.scale);
+        Some(((x - f64::from(from)) / f64::from(to - from)).clamp(0.0, 1.0))
+    }
+
+    /// refid: 59
+    pub fn width_for_edge(&self, x: f64, window_width: u32) -> u32 {
+        let width = (f64::from(self.panel.x1) - x) / f64::from(self.scale);
+        let (least, most) = panel_width_limits(window_width, self.scale);
+        (width.round() as i64).clamp(i64::from(least), i64::from(most)) as u32
+    }
+
+    pub fn draw(&self, target: &mut Target, clip: Rect, text: &mut Text, hover: Option<Hit>, pressed: Option<Hit>) {
+        let s = self.scale;
+        fill(target, self.panel.intersect(clip), PANEL);
+        outline(target, clip, self.panel, LINE, s);
+        for label in &self.labels {
+            match label {
+                Label::Heading { text: heading, x, baseline } => {
+                    text.draw(target, clip, *x, *baseline, heading, NORMAL * s, true, TEXT);
+                }
+                Label::Row { icon: id, text: name, row } => {
+                    let icon_y = row.y0 + (row.height() - ICON_SIZE as i32 * s) / 2;
+                    blit(target, clip, row.x0 + PAD_LEFT * s, icon_y, icon(*id), s);
+                    let baseline = row.y0 + (row.height() + text::cap_height(NORMAL * s)) / 2;
+                    text.draw(target, clip, row.x0 + NAME_X * s, baseline, name, NORMAL * s, false, TEXT);
+                }
+                Label::Small { text: caption, rect } => {
+                    text.draw_centred(target, clip, *rect, caption, SMALL * s, false, TEXT_DIM);
+                }
+                Label::Large { text: mark, rect } => {
+                    text.draw_centred(target, clip, *rect, mark, LARGE * s, true, TEXT);
+                }
+                Label::Line { rect } => fill(target, rect.intersect(clip), LINE),
+            }
+        }
+        for widget in &self.widgets {
+            let hovered = hover == Some(widget.hit);
+            let down = hovered && pressed == Some(widget.hit);
+            let face = if down { LINE } else if hovered { FACE_HOVER } else { FACE };
+            let rect = widget.rect;
+            match &widget.kind {
+                Kind::IconButton { icon: id, marked } => {
+                    fill(target, rect.intersect(clip), face);
+                    if *marked {
+                        outline(target, clip, rect, ACCENT, s);
+                    }
+                    let offset = (rect.width() - ICON_SIZE as i32 * s) / 2;
+                    blit(target, clip, rect.x0 + offset, rect.y0 + offset, icon(*id), s);
+                }
+                Kind::TextButton { text: caption, strong } => {
+                    fill(target, rect.intersect(clip), face);
+                    outline(target, clip, rect, if *strong { ACCENT } else { LINE }, s);
+                    text.draw_centred(target, clip, rect, caption, NORMAL * s, *strong, TEXT);
+                }
+                Kind::Slider { position } => {
+                    let (from, to) = knob_range(rect, s);
+                    let middle = (rect.y0 + rect.y1) / 2;
+                    let knob_x = from + (f64::from(to - from) * position).round() as i32;
+                    let track = Rect { x0: rect.x0, y0: middle - s, x1: rect.x1, y1: middle + s };
+                    fill(target, track.intersect(clip), LINE);
+                    fill(target, Rect { x1: knob_x, ..track }.intersect(clip), ACCENT);
+                    let colour = if hovered || pressed == Some(widget.hit) { TEXT } else { ACCENT };
+                    disc(target, clip, knob_x, middle, KNOB * s, colour);
+                }
+                Kind::Field { text: value, drop_down, active } => {
+                    fill(target, rect.intersect(clip), face);
+                    outline(target, clip, rect, if *active { ACCENT } else { LINE }, s);
+                    let baseline = rect.y0 + (rect.height() + text::cap_height(NORMAL * s)) / 2;
+                    let room = rect.width() - if *drop_down { (ICON_SIZE as i32 + 8) * s } else { 8 * s };
+                    let shown = text::keep_end(value, (room / (NORMAL * s)).max(1) as usize);
+                    if *drop_down {
+                        text.draw(target, clip, rect.x0 + 6 * s, baseline, &shown, NORMAL * s, false, TEXT);
+                        let arrow_y = rect.y0 + (rect.height() - ICON_SIZE as i32 * s) / 2;
+                        blit(target, clip, rect.x1 - (ICON_SIZE as i32 + 3) * s, arrow_y, icon(IconId::DropDown), s);
+                    } else {
+                        text.draw_centred(target, clip, rect, &shown, NORMAL * s, false, TEXT);
+                    }
+                }
+                Kind::Choice { text: choice, chosen } => {
+                    fill(target, rect.intersect(clip), if hovered { FACE_HOVER } else { FACE });
+                    outline(target, clip, rect, LINE, s);
+                    let baseline = rect.y0 + (rect.height() + text::cap_height(NORMAL * s)) / 2;
+                    let colour = if *chosen { ACCENT } else { TEXT };
+                    text.draw(target, clip, rect.x0 + 6 * s, baseline, choice, NORMAL * s, *chosen, colour);
+                }
+                Kind::PickerValue { text: value, focused } => {
+                    fill(target, rect.intersect(clip), face);
+                    outline(target, clip, rect, if *focused { ACCENT } else { LINE }, s);
+                    let size = if text::width(value, LARGE * s) + 4 * s <= rect.width() { LARGE } else { NORMAL };
+                    let shown = text::keep_end(value, (rect.width() / (size * s)).max(1) as usize);
+                    text.draw_centred(target, clip, rect, &shown, size * s, true, TEXT);
+                }
+                Kind::Frame => outline(target, clip, rect, LINE, s),
+            }
+        }
+    }
+}
+
+impl Builder {
+    fn picker(&mut self, picker: &Picker) {
+        const GAP: i32 = 10;
+        const CAPTION: i32 = 14;
+        const ARROW: i32 = 16;
+        const VALUE: i32 = 28;
+        let inner = self.width - PAD_LEFT - PAD_RIGHT - 12;
+        let column = (inner - 3 * GAP) / 4;
+        let left = PAD_LEFT + 6 + (inner - 4 * column - 3 * GAP) / 2;
+        let top = self.y;
+        let names = if text::width(PICKER_NAMES[3], SMALL) <= column + GAP - 2 { PICKER_NAMES } else { PICKER_UNITS };
+        let height = 6 + CAPTION + ARROW + VALUE + ARROW + 6 + FIELD + 6;
+        let frame = self.rect(PAD_LEFT, top, self.width - PAD_LEFT - PAD_RIGHT, height);
+        self.widgets.push(Widget { rect: frame, hit: Hit::Picker, kind: Kind::Frame });
+        let value_top = top + 6 + CAPTION + ARROW;
+        for field in 0..4 {
+            let x = left + field as i32 * (column + GAP);
+            let caption = self.rect(x - GAP / 2, top + 6, column + GAP, CAPTION);
+            self.labels.push(Label::Small { text: names[field], rect: caption });
+            let arrow_x = x + (column - BUTTON) / 2;
+            let up = self.rect(arrow_x, top + 6 + CAPTION, BUTTON, ARROW);
+            self.widgets.push(Widget { rect: up, hit: Hit::PickerUp(field), kind: Kind::IconButton { icon: IconId::ArrowUp, marked: false } });
+            let value = self.rect(x, value_top, column, VALUE);
+            let digits = if field == 3 { format!("{:03}", picker.values[field]) } else { format!("{:02}", picker.values[field]) };
+            self.widgets.push(Widget {
+                rect: value,
+                hit: Hit::PickerValue(field),
+                kind: Kind::PickerValue { text: digits, focused: picker.focus == Some(field) },
+            });
+            let down = self.rect(arrow_x, value_top + VALUE, BUTTON, ARROW);
+            self.widgets.push(Widget { rect: down, hit: Hit::PickerDown(field), kind: Kind::IconButton { icon: IconId::ArrowDown, marked: false } });
+            if field < 3 {
+                let mark = self.rect(x + column, value_top, GAP, VALUE);
+                self.labels.push(Label::Large { text: if field == 2 { "." } else { ":" }, rect: mark });
+            }
+        }
+        let ok = self.rect(self.width - PAD_RIGHT - 6 - 48, value_top + VALUE + ARROW + 6, 48, FIELD);
+        self.widgets.push(Widget { rect: ok, hit: Hit::PickerOk, kind: Kind::TextButton { text: "OK", strong: true } });
+        self.y += height + 4;
+    }
+}
+
+fn knob_range(rect: Rect, scale: i32) -> (i32, i32) {
+    (rect.x0 + KNOB * scale, rect.x1 - KNOB * scale)
+}
+
+pub fn outline(target: &mut Target, clip: Rect, rect: Rect, colour: u32, thickness: i32) {
+    fill(target, Rect { y1: rect.y0 + thickness, ..rect }.intersect(clip), colour);
+    fill(target, Rect { y0: rect.y1 - thickness, ..rect }.intersect(clip), colour);
+    fill(target, Rect { x1: rect.x0 + thickness, ..rect }.intersect(clip), colour);
+    fill(target, Rect { x0: rect.x1 - thickness, ..rect }.intersect(clip), colour);
+}
+
+pub fn blit(target: &mut Target, clip: Rect, x: i32, y: i32, pixels: &IconPixels, scale: i32) {
+    let clip = clip.intersect(target.bounds());
+    for row in 0..ICON_SIZE as i32 {
+        for column in 0..ICON_SIZE as i32 {
+            let pixel = pixels[(row * ICON_SIZE as i32 + column) as usize];
+            let alpha = pixel >> 24;
+            if alpha == 0 {
+                continue;
+            }
+            let block = Rect::new(x + column * scale, y + row * scale, scale, scale).intersect(clip);
+            for py in block.y0..block.y1 {
+                for px in block.x0..block.x1 {
+                    let index = py as usize * target.width + px as usize;
+                    target.pixels[index] = blend_linear(target.pixels[index], pixel, alpha);
+                }
+            }
+        }
+    }
+}
+
+/// refid: 60
+fn disc(target: &mut Target, clip: Rect, centre_x: i32, centre_y: i32, radius: i32, colour: u32) {
+    let clip = clip.intersect(target.bounds());
+    let area = Rect { x0: centre_x - radius, y0: centre_y - radius, x1: centre_x + radius, y1: centre_y + radius }.intersect(clip);
+    let limit = f64::from(radius * radius);
+    for y in area.y0..area.y1 {
+        for x in area.x0..area.x1 {
+            let mut inside = 0;
+            for sample_y in 0..4 {
+                for sample_x in 0..4 {
+                    let dx = f64::from(x - centre_x) + (f64::from(sample_x) + 0.5) / 4.0;
+                    let dy = f64::from(y - centre_y) + (f64::from(sample_y) + 0.5) / 4.0;
+                    if dx * dx + dy * dy <= limit {
+                        inside += 1;
+                    }
+                }
+            }
+            let index = y as usize * target.width + x as usize;
+            target.pixels[index] = blend_linear(target.pixels[index], colour, inside * 255 / 16);
+        }
+    }
+}
+
+/// refid: 61
+fn text_box(target: &mut Target, clip: Rect, text: &mut Text, centre_x: i32, centre_y: i32, lines: &[(&str, bool, u32)], scale: i32) -> Rect {
+    let advance = NORMAL * scale;
+    let line_height = 18 * scale;
+    let columns = lines.iter().map(|(line, _, _)| line.chars().count()).max().unwrap_or(0) as i32;
+    let width = columns * advance + 24 * scale;
+    let height = lines.len() as i32 * line_height + 16 * scale;
+    let rect = Rect::new(centre_x - width / 2, centre_y - height / 2, width, height);
+    fill(target, rect.intersect(clip), PANEL);
+    outline(target, clip, rect, LINE, scale);
+    for (index, (line, bold, colour)) in lines.iter().enumerate() {
+        let row = Rect::new(rect.x0, rect.y0 + 8 * scale + index as i32 * line_height, width, line_height);
+        text.draw_centred(target, clip, row, line, advance, *bold, *colour);
+    }
+    rect
+}
+
+fn columns_for(window_width: u32, scale: i32) -> usize {
+    ((window_width as i32 - 64 * scale) / (NORMAL * scale)).max(8) as usize
+}
+
+/// refid: 62
+pub fn draw_message(target: &mut Target, clip: Rect, text: &mut Text, name: &str, reason: &str, scale: i32) -> Rect {
+    let columns = columns_for(target.width as u32, scale);
+    let name = text::keep_end(name, columns);
+    let reason: String = reason.chars().take(columns).collect();
+    let (x, y) = (target.width as i32 / 2, target.height as i32 / 2);
+    text_box(target, clip, text, x, y, &[(&name, true, TEXT), (&reason, false, TEXT)], scale)
+}
+
+/// refid: 63
+pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &str, scale: i32) -> Rect {
+    let notice: String = notice.chars().take(columns_for(target.width as u32, scale)).collect();
+    let (x, y) = (target.width as i32 / 2, target.height as i32 - 40 * scale);
+    text_box(target, clip, text, x, y, &[(&notice, false, TEXT)], scale)
+}
+
+pub fn notice_area(window_width: u32, window_height: u32, scale: i32) -> Rect {
+    Rect::new(0, window_height as i32 - 64 * scale, window_width as i32, 48 * scale)
+}
+
+pub fn draw_tooltip(target: &mut Target, clip: Rect, text: &mut Text, tip: &str, pointer_x: i32, pointer_y: i32, scale: i32) -> Rect {
+    let rect = tooltip_rect(tip, pointer_x, pointer_y, target.width as i32, scale);
+    fill(target, rect.intersect(clip), PANEL);
+    outline(target, clip, rect, LINE, scale);
+    text.draw_centred(target, clip, rect, tip, NORMAL * scale, false, TEXT);
+    rect
+}
+
+pub fn tooltip_rect(tip: &str, pointer_x: i32, pointer_y: i32, window_width: i32, scale: i32) -> Rect {
+    let width = text::width(tip, NORMAL * scale) + 12 * scale;
+    let height = 20 * scale;
+    let x = (pointer_x - width / 2).min(window_width - width - 2 * scale).max(2 * scale);
+    Rect::new(x, pointer_y + 20 * scale, width, height)
+}
+
+/// refid: 64
+pub struct Dialog {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    format!("{:.2} GB", bytes as f64 / 1e9)
+}
+
+pub struct DialogLayout {
+    pub rect: Rect,
+    open: Rect,
+    cancel: Rect,
+    scale: i32,
+}
+
+impl DialogLayout {
+    pub fn new(window_width: u32, window_height: u32, scale: i32) -> DialogLayout {
+        let width = (520 * scale).min(window_width as i32 - 16 * scale).max(200 * scale);
+        let height = 164 * scale;
+        let rect = Rect::new((window_width as i32 - width) / 2, (window_height as i32 - height) / 2, width, height);
+        let button = |right: i32| Rect::new(rect.x1 - right * scale, rect.y1 - 36 * scale, 72 * scale, 24 * scale);
+        DialogLayout { rect, open: button(168), cancel: button(88), scale }
+    }
+
+    pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
+        if self.open.contains(x, y) {
+            Some(Hit::DialogOpen)
+        } else if self.cancel.contains(x, y) {
+            Some(Hit::DialogCancel)
+        } else {
+            self.rect.contains(x, y).then_some(Hit::Dialog)
+        }
+    }
+
+    pub fn draw(&self, target: &mut Target, clip: Rect, text: &mut Text, dialog: &Dialog, hover: Option<Hit>, pressed: Option<Hit>) {
+        let s = self.scale;
+        let rect = self.rect;
+        fill(target, rect.intersect(clip), PANEL);
+        outline(target, clip, rect, LINE, s);
+        let advance = NORMAL * s;
+        let left = rect.x0 + 16 * s;
+        let value_x = left + 12 * advance;
+        let columns = ((rect.x1 - 16 * s - value_x) / advance).max(4) as usize;
+        text.draw(target, clip, left, rect.y0 + 26 * s, "Large Image", advance, true, TEXT);
+        let rows = [
+            ("File", text::keep_end(&dialog.path, columns)),
+            ("Dimensions", format!("{} \u{d7} {} px", dialog.width, dialog.height)),
+            ("Memory", format_bytes(dialog.bytes)),
+            ("Warning", "File may be manipulated".to_string()),
+        ];
+        for (index, (name, value)) in rows.iter().enumerate() {
+            let baseline = rect.y0 + (52 + index as i32 * 20) * s;
+            text.draw(target, clip, left, baseline, name, advance, false, TEXT_DIM);
+            text.draw(target, clip, value_x, baseline, value, advance, false, TEXT);
+        }
+        for (button, caption, hit) in [(self.open, "Open", Hit::DialogOpen), (self.cancel, "Cancel", Hit::DialogCancel)] {
+            let hovered = hover == Some(hit);
+            let face = if hovered && pressed == Some(hit) { LINE } else if hovered { FACE_HOVER } else { FACE };
+            fill(target, button.intersect(clip), face);
+            outline(target, clip, button, LINE, s);
+            text.draw_centred(target, clip, button, caption, advance, false, TEXT);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values() -> Values {
+        Values {
+            always_on_top: false,
+            slideshow: false,
+            shuffle: false,
+            repeat: false,
+            fullscreen: true,
+            sort_by: SortBy::Name,
+            adjust: Adjust::default(),
+            interval_ms: 5000,
+            background: Background::Black,
+            panel_width: PANEL_WIDTH,
+            sort_open: false,
+            picker: None,
+        }
+    }
+
+    #[test]
+    fn interval_format() {
+        assert_eq!(format_interval(5000), "00:00:05.000");
+        assert_eq!(format_interval(3_723_004), "01:02:03.004");
+        assert_eq!(format_interval(360_000_000), "100:00:00.000");
+    }
+
+    #[test]
+    fn interval_slider_ends_and_steps() {
+        assert_eq!(position_to_interval(0.0), 100);
+        assert_eq!(position_to_interval(1.0), 600_000);
+        assert_eq!(interval_to_position(100), 0.0);
+        assert_eq!(interval_to_position(600_000), 1.0);
+        assert_eq!(interval_to_position(7_200_000), 1.0);
+        let mut last = 0;
+        for step in 0..=1000 {
+            let interval = position_to_interval(f64::from(step) / 1000.0);
+            assert_eq!(interval % 100, 0);
+            assert!(interval >= last);
+            last = interval;
+        }
+        for interval in (100..=600_000).step_by(100) {
+            let back = position_to_interval(interval_to_position(interval));
+            assert_eq!(back, interval);
+        }
+    }
+
+    #[test]
+    fn adjust_slider_round_trip() {
+        for value in -100..=100 {
+            assert_eq!(position_to_adjust(adjust_to_position(value)), value);
+        }
+    }
+
+    #[test]
+    fn picker_round_trip_and_limits() {
+        let mut picker = Picker::new(3_723_004);
+        assert_eq!(picker.values, [1, 2, 3, 4]);
+        assert_eq!(picker.interval_ms(), 3_723_004);
+        picker.step(1, false);
+        picker.step(1, false);
+        picker.step(1, false);
+        assert_eq!(picker.values[1], 59);
+        picker.step(1, true);
+        assert_eq!(picker.values[1], 0);
+        picker.focus = Some(3);
+        picker.fresh = true;
+        for digit in [9, 9, 9, 7] {
+            picker.type_digit(digit);
+        }
+        assert_eq!(picker.values[3], 7);
+        picker.erase_digit();
+        assert_eq!(picker.values[3], 0);
+    }
+
+    #[test]
+    fn panel_sits_in_the_top_right_corner_and_grows_with_the_picker() {
+        let layout = Layout::new(&values(), 1920, 1);
+        assert_eq!(layout.panel.x1, 1920 - MARGIN);
+        assert_eq!(layout.panel.y0, MARGIN);
+        assert_eq!(layout.panel.width(), PANEL_WIDTH as i32);
+        let mut with_picker = values();
+        with_picker.picker = Some(Picker::new(5000));
+        let taller = Layout::new(&with_picker, 1920, 1);
+        assert!(taller.panel.height() > layout.panel.height());
+    }
+
+    #[test]
+    fn every_control_is_inside_the_panel_and_can_be_hit() {
+        let mut shown = values();
+        shown.picker = Some(Picker::new(5000));
+        for width in [PANEL_WIDTH, 300, 480] {
+            shown.panel_width = width;
+            for scale in [1, 2] {
+                let layout = Layout::new(&shown, 1920, scale);
+                for widget in &layout.widgets {
+                    let rect = widget.rect;
+                    assert_eq!(rect.intersect(layout.panel), rect, "{:?} at width {width}", widget.hit);
+                    if !matches!(widget.kind, Kind::Frame) {
+                        let (x, y) = (f64::from(rect.x0 + rect.x1) / 2.0, f64::from(rect.y0 + rect.y1) / 2.0);
+                        assert_eq!(layout.hit(x, y), Some(widget.hit));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn widgets_do_not_overlap() {
+        let mut shown = values();
+        shown.picker = Some(Picker::new(5000));
+        let layout = Layout::new(&shown, 1920, 1);
+        let solid: Vec<&Widget> = layout.widgets.iter().filter(|widget| !matches!(widget.kind, Kind::Frame)).collect();
+        for (index, a) in solid.iter().enumerate() {
+            for b in &solid[index + 1..] {
+                assert!(a.rect.intersect(b.rect).is_empty(), "{:?} overlaps {:?}", a.hit, b.hit);
+            }
+        }
+    }
+
+    #[test]
+    fn row_names_fit_before_the_controls() {
+        for name in ["Options", "Actions", "Sort By", "Brightness", "Contrast", "Effects", "Interval", "Transparency"] {
+            assert!(NAME_X + text::width(name, NORMAL) <= CONTROL_X - 2, "{name}");
+        }
+    }
+
+    #[test]
+    fn edge_drag_changes_the_width_within_limits() {
+        let layout = Layout::new(&values(), 1000, 1);
+        assert_eq!(layout.width_for_edge(f64::from(layout.panel.x1 - 300), 1000), 300);
+        assert_eq!(layout.width_for_edge(f64::from(layout.panel.x1 - 10), 1000), PANEL_WIDTH);
+        assert_eq!(layout.width_for_edge(-500.0, 1000), 1000 - 2 * MARGIN as u32);
+    }
+
+    #[test]
+    fn dialog_buttons() {
+        let layout = DialogLayout::new(1280, 720, 1);
+        let centre = |rect: Rect| (f64::from(rect.x0 + rect.x1) / 2.0, f64::from(rect.y0 + rect.y1) / 2.0);
+        let (x, y) = centre(layout.open);
+        assert_eq!(layout.hit(x, y), Some(Hit::DialogOpen));
+        let (x, y) = centre(layout.cancel);
+        assert_eq!(layout.hit(x, y), Some(Hit::DialogCancel));
+        assert_eq!(layout.hit(1.0, 1.0), None);
+        assert_eq!(format_bytes(1_280_000_000), "1.28 GB");
+    }
+}
