@@ -49,7 +49,6 @@ impl Title {
         }
     }
 
-    /// refid: 191
     pub fn text(self, file: Option<&std::path::Path>) -> String {
         let shown = match self {
             Title::FileName => file.and_then(|file| file.file_name()).map(|name| name.to_string_lossy().into_owned()),

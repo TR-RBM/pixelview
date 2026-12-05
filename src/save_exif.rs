@@ -91,7 +91,7 @@ pub fn minimal(value: u16) -> Vec<u8> {
     tiff
 }
 
-/// refid: 119
+/// refid: 103
 pub fn set_orientation(tiff: &mut Vec<u8>, value: u16) -> Result<(), String> {
     let ifd = first_ifd(tiff).ok_or(DAMAGED)?;
     let big = ifd.big;
@@ -120,7 +120,7 @@ pub fn set_orientation(tiff: &mut Vec<u8>, value: u16) -> Result<(), String> {
     Ok(())
 }
 
-/// refid: 120
+/// refid: 104
 pub fn fit_to_new_pixels(tiff: &mut [u8], width: u32, height: u32) {
     let Some(ifd) = first_ifd(tiff) else { return };
     let big = ifd.big;

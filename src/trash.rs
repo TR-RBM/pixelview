@@ -3,12 +3,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
-/// refid: 186
+/// refid: 153
 pub fn move_to_trash(path: &Path) -> Result<(), String> {
     if !thunar_installed(std::env::var_os("PATH").as_deref()) {
         return Err("Thunar is not installed".into());
     }
-    // refid: 187
+    // refid: 154
     let output = Command::new("gio").arg("trash").arg(path).env("LC_ALL", "C.UTF-8").output();
     match output {
         Ok(output) if output.status.success() => Ok(()),
@@ -27,7 +27,7 @@ fn thunar_installed(path: Option<&OsStr>) -> bool {
     })
 }
 
-/// refid: 188
+/// refid: 155
 fn reason(errors: &str) -> String {
     let line = errors.lines().find(|line| !line.trim().is_empty()).unwrap_or("gio failed").trim();
     line.rsplit(": ").next().unwrap_or(line).to_string()

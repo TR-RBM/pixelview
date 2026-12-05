@@ -3,9 +3,9 @@ use crate::save_exif;
 
 const DAMAGED: &str = "Save failed: damaged AVIF file";
 const XMP_TYPE: &[u8] = b"application/rdf+xml\0";
-/// refid: 106
+/// refid: 90
 const UNSPECIFIED: &[u8] = &[0, 2, 0, 2];
-/// refid: 107
+/// refid: 91
 const ENCODED_AS: [u8; 3] = [0, 6, 0x80];
 
 type Kind = [u8; 4];
@@ -89,7 +89,7 @@ struct Extent {
     length: u64,
 }
 
-/// refid: 108
+/// refid: 92
 struct Location {
     id: u32,
     method: u16,
@@ -272,7 +272,7 @@ impl<'a> Avif<'a> {
         self.children.iter().find(|(child, _)| child == kind).map(|(_, raw)| raw)
     }
 
-    /// refid: 109
+    /// refid: 93
     fn range(&self, id: u32) -> Option<std::ops::Range<usize>> {
         let location = self.locations.iter().find(|location| location.id == id)?;
         let [extent] = location.extents.as_slice() else { return None };
@@ -288,7 +288,7 @@ impl<'a> Avif<'a> {
         self.items.iter().find(|item| &item.kind == kind && item.content_type == content_type).map(|item| item.id)
     }
 
-    /// refid: 110
+    /// refid: 94
     fn exif_range(&self) -> Option<std::ops::Range<usize>> {
         let range = self.range(self.item(b"Exif", b"")?)?;
         let skip = u32::from_be_bytes(self.file.get(range.start..range.start + 4)?.try_into().ok()?) as usize;
@@ -308,7 +308,7 @@ impl<'a> Avif<'a> {
         })
     }
 
-    /// refid: 111
+    /// refid: 95
     fn set_item(&mut self, kind: &Kind, name: &[u8], content_type: &[u8], payload: &[u8]) -> Result<(), String> {
         let offset = self.tail.len() as u64;
         self.tail.extend_from_slice(payload);
@@ -352,7 +352,7 @@ impl<'a> Avif<'a> {
         u16::try_from(at + 1).ok().filter(|index| *index < 0x8000).ok_or("Save not supported: AVIF with more than 32767 properties".into())
     }
 
-    /// refid: 112
+    /// refid: 96
     fn set_transform(&mut self, orient: Orient) -> Result<(), String> {
         let transforms = transform_boxes(orient)?;
         let mut added = Vec::new();
@@ -425,7 +425,7 @@ impl<'a> Avif<'a> {
         boxed(b"iprp", &[&container, &boxed(b"ipma", &[&list])?])
     }
 
-    /// refid: 113
+    /// refid: 97
     fn locations_box(&self, offset_size: usize, moved: &Moved, tail_at: u64) -> Result<Vec<u8>, String> {
         let wide = self.location_version >= 2;
         let lengths = self.locations.iter().flat_map(|location| location.extents.iter()).map(|extent| extent.length);
@@ -521,7 +521,7 @@ impl<'a> Avif<'a> {
     }
 }
 
-/// refid: 114
+/// refid: 98
 struct Moved(Vec<(std::ops::Range<usize>, i64)>);
 
 impl Moved {
@@ -566,7 +566,7 @@ fn is_alpha_track(track: &[u8]) -> bool {
     boxes(&track[8..]).is_ok_and(|children| children.iter().any(|child| &child.kind == b"tref" && child.body.get(4..8) == Some(b"auxl")))
 }
 
-/// refid: 115
+/// refid: 99
 fn rebuilt(raw: &[u8], path: &[&Kind], transforms: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     let entry = boxes(raw)?.into_iter().next().ok_or(DAMAGED)?;
     let mut parts: Vec<Vec<u8>> = Vec::new();
@@ -598,7 +598,7 @@ fn rebuilt(raw: &[u8], path: &[&Kind], transforms: &[Vec<u8>]) -> Result<Vec<u8>
     boxed(&entry.kind, &slices)
 }
 
-/// refid: 116
+/// refid: 100
 fn move_chunk_offsets(file: &mut [u8], moved: &Moved) -> Result<(), String> {
     let mut tables = Vec::new();
     let mut open = vec![(0, file.len(), 0)];
@@ -637,7 +637,7 @@ fn exif_payload(tiff: &[u8]) -> Vec<u8> {
     [&[0; 4], tiff].concat()
 }
 
-/// refid: 117
+/// refid: 101
 pub fn set_orientation(file: &[u8], orient: Orient) -> Result<Vec<u8>, String> {
     let mut avif = Avif::parse(file)?;
     let value = orient.to_exif();
@@ -660,7 +660,7 @@ pub fn set_orientation(file: &[u8], orient: Orient) -> Result<Vec<u8>, String> {
     avif.write()
 }
 
-/// refid: 118
+/// refid: 102
 pub fn with_metadata_of(encoded: &[u8], original: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let old = Avif::parse(original)?;
     let mut new = Avif::parse(encoded)?;

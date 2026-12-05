@@ -34,7 +34,7 @@ const NEIGHBOUR_BUDGET: u64 = 256_000_000;
 const ZOOM_STEP: f64 = 1.259_921_049_894_873_2;
 /// refid: 4
 const WINDOW_SIZE: (u32, u32) = (800, 600);
-/// refid: 189
+/// refid: 5
 const PANEL_REST: Duration = Duration::from_secs(2);
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 const NOTICE_TIME: Duration = Duration::from_secs(3);
@@ -50,7 +50,6 @@ pub enum Message {
     Trashed { path: PathBuf, result: Result<(), String> },
 }
 
-/// refid: 5
 #[derive(Clone)]
 pub struct Outbox {
     pub sender: Sender<Message>,
@@ -178,7 +177,6 @@ enum Content {
     Failed { path: PathBuf, name: String, reason: String },
 }
 
-/// refid: 6
 struct Preload {
     job: Job,
     image: Option<Image>,
@@ -314,7 +312,7 @@ impl App {
         Job { id, path: path.to_path_buf(), limit, cancel }
     }
 
-    /// refid: 7
+    /// refid: 6
     pub fn open(&mut self, path: &Path, approved: bool) {
         self.dialog = None;
         if let Some(kept) = self.kept.take_if(|kept| kept.path == path) {
@@ -388,7 +386,7 @@ impl App {
         self.settle = true;
     }
 
-    /// refid: 8
+    /// refid: 7
     fn settle(&mut self) {
         self.settle = false;
         if let Some(path) = self.current_path() {
@@ -423,7 +421,6 @@ impl App {
         graphics.window.set_title(&self.config.window.title.text(file));
     }
 
-    /// refid: 9
     fn place_image(&mut self) {
         let (window_w, window_h) = self.window_size();
         let Some(image) = self.image() else { return };
@@ -462,7 +459,6 @@ impl App {
         }
     }
 
-    /// refid: 10
     fn neighbour(&mut self, offset: isize) -> Option<PathBuf> {
         let current = self.current_path()?;
         let step = |position: usize, len: usize| (position as isize + offset).rem_euclid(len as isize) as usize;
@@ -670,7 +666,7 @@ impl App {
         self.redraw_overlays = true;
     }
 
-    /// refid: 11
+    /// refid: 8
     fn apply_window_level(&self) {
         if let Some(graphics) = &self.graphics {
             graphics.window.set_window_level(window_level(&self.config.window));
@@ -733,7 +729,7 @@ impl App {
         });
     }
 
-    /// refid: 184
+    /// refid: 9
     fn trash(&mut self) {
         if self.trashing || self.pending_path.is_some() {
             return;
@@ -930,7 +926,7 @@ impl App {
 
     fn pointer_moved(&mut self, x: f64, y: f64) {
         let previous = self.pointer.replace((x, y));
-        // refid: 190
+        // refid: 10
         if self.drag != Drag::Image && previous.is_some_and(|previous| previous != (x, y)) {
             self.panel_until = Some(Instant::now() + PANEL_REST);
             if !self.panel_visible && self.dialog.is_none() {
@@ -1220,7 +1216,7 @@ impl App {
                 }
                 Message::Folder { folder, mut entries } => {
                     if self.folder.as_ref() == Some(&folder) {
-                        // refid: 185
+                        // refid: 11
                         entries.retain(|entry| !self.trashed.contains(&entry.path));
                         self.trashed.clear();
                         self.listing = false;
@@ -1261,7 +1257,6 @@ impl App {
         }
     }
 
-    /// refid: 12
     fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut wake: Option<Instant> = None;
         let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |wake| wake.min(at)));
@@ -1495,7 +1490,7 @@ impl ApplicationHandler for App {
         let mut attributes = Window::default_attributes().with_title("pixelview");
         attributes = WindowAttributesExtX11::with_name(attributes, "pixelview", "pixelview");
         if state.fullscreen {
-            // refid: 13
+            // refid: 12
             if let Some(monitor) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next()) {
                 attributes = attributes.with_inner_size(monitor.size()).with_position(monitor.position());
             }

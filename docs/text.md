@@ -1,43 +1,25 @@
-## refid: 155
+## refid: 143
 
 ```text
 /// Mononoki is 575 font units wide per character at 1024 units per em.
 ```
 
-## refid: 156
+## refid: 144
 
 ```text
-/// Draws text in Mononoki. A size is the width of one character in pixels, so characters sit on whole pixels.
+/// Reads both fonts on a thread of its own. Reading takes about 8 ms. The caller starts the thread
+/// after the first frame, so that the first text (the settings panel, a notice) does not wait.
 ```
 
-## refid: 157
+## refid: 145
 
 ```text
-/// Height of capital letters for a size, in pixels.
+/// A text size is the width of one character in pixels, so that characters sit on whole pixels.
 ```
 
-## refid: 158
+## refid: 146
 
 ```text
-/// Draws `text` with its left edge at `x` and its baseline at `baseline`.
-```
-
-## refid: 159
-
-```text
-/// Draws `text` centred in `rect`.
-```
-
-## refid: 160
-
-```text
-/// Shortens `text` to `columns` characters, keeping its end, which for a path is the file name.
-```
-
-## refid: 192
-
-```text
-/// Reading both fonts takes about 8 ms. On a thread of its own after the first frame, the first
-/// text (the settings panel, a notice) does not wait for it.
+/// Shortens `text` to `columns` characters and keeps its end, which is the file name for a path.
 ```
 

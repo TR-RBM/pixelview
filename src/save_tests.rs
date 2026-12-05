@@ -69,7 +69,7 @@ fn rotate_and_adjust(path: &Path, start: u16, clockwise: bool) -> Result<Saved, 
     save(&SaveRequest { path, file_orient: Orient::from_exif(start), view_orient: turn(start, clockwise), adjust: TONE })
 }
 
-/// refid: 127
+/// refid: 111
 fn read(path: &Path) -> (DynamicImage, u8) {
     let mut decoder = ImageReader::open(path).unwrap().with_guessed_format().unwrap().into_decoder().unwrap();
     let orientation = decoder.orientation().unwrap().to_exif();
@@ -82,13 +82,13 @@ fn oriented(image: &DynamicImage, orientation: u16) -> DynamicImage {
     image
 }
 
-/// refid: 128
+/// refid: 112
 fn expected(stored: &DynamicImage, start: u16, clockwise: bool) -> DynamicImage {
     let shown = oriented(stored, start);
     if clockwise { shown.rotate90() } else { shown.rotate270() }
 }
 
-/// refid: 129
+/// refid: 113
 fn exif_after(start: u16, clockwise: bool) -> u16 {
     let probe = DynamicImage::ImageRgba8(RgbaImage::from_fn(3, 2, |x, y| image::Rgba([x as u8, y as u8, 0, 255])));
     let target = expected(&probe, start, clockwise);
@@ -99,7 +99,7 @@ fn adjusted_16(value: u16) -> u16 {
     (TONE.map(f64::from(value) / 65535.0) * 65535.0).round() as u16
 }
 
-/// refid: 130
+/// refid: 114
 fn adjusted(image: &DynamicImage) -> DynamicImage {
     let table = TONE.lut();
     let mut image = image.clone();
@@ -120,7 +120,7 @@ fn adjusted(image: &DynamicImage) -> DynamicImage {
     image
 }
 
-/// refid: 131
+/// refid: 115
 fn same(left: &DynamicImage, right: &DynamicImage, what: &str) {
     assert_eq!((left.dimensions(), left.color()), (right.dimensions(), right.color()), "{what}: size and colour type");
     assert!(left.as_bytes() == right.as_bytes(), "{what}: pixels differ, mean difference {}", mean_difference(left, right));
@@ -151,7 +151,7 @@ fn exif_make(path: &Path) -> Option<String> {
 
 type Description = HashMap<String, String>;
 
-/// refid: 132
+/// refid: 116
 fn pillow(paths: &[&Path]) -> Option<Vec<Description>> {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/save_read.py");
     let output = Command::new("python3").arg("-I").arg(script).args(paths).output().ok()?;
@@ -182,7 +182,7 @@ fn pillow_image(description: &Description, key: &str) -> DynamicImage {
     DynamicImage::ImageRgba8(buffer.unwrap())
 }
 
-/// refid: 133
+/// refid: 117
 fn avifdec(path: &Path) -> Option<DynamicImage> {
     let png = path.with_extension("avifdec.png");
     let output = Command::new("avifdec").arg(path).arg(&png).output().ok()?;
@@ -192,14 +192,14 @@ fn avifdec(path: &Path) -> Option<DynamicImage> {
     Some(image)
 }
 
-/// refid: 134
+/// refid: 118
 fn exiv2(path: &Path, key: &str) -> Option<Option<String>> {
     let output = Command::new("exiv2").args(["-q", "-K", key, "-Pv"]).arg(path).output().ok()?;
     let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Some((!value.is_empty()).then_some(value))
 }
 
-/// refid: 135
+/// refid: 119
 fn magick_16(path: &Path, map: &str) -> Option<Vec<u16>> {
     let output = Command::new("magick").arg(path).args(["-depth", "16", "-endian", "LSB"]).arg(format!("{map}:-")).output().ok()?;
     assert!(output.status.success(), "magick cannot read {path:?}");
@@ -215,7 +215,7 @@ fn put(out: &mut Vec<u8>, value: u32, size: usize, big: bool) {
     }
 }
 
-/// refid: 136
+/// refid: 120
 fn exif_block(big: bool, orientation: Option<u16>) -> Vec<u8> {
     let mut out = if big { b"MM\0\x2a".to_vec() } else { b"II\x2a\0".to_vec() };
     put(&mut out, 8, 4, big);
@@ -262,7 +262,7 @@ fn exif_block(big: bool, orientation: Option<u16>) -> Vec<u8> {
     out
 }
 
-/// refid: 137
+/// refid: 121
 fn jpeg_with_exif(jpeg: &[u8], tiff: &[u8]) -> Vec<u8> {
     assert_eq!(jpeg[2..4], [0xFF, 0xE0]);
     let at = 4 + usize::from(u16::from_be_bytes([jpeg[4], jpeg[5]]));
@@ -275,7 +275,7 @@ fn jpeg_with_exif(jpeg: &[u8], tiff: &[u8]) -> Vec<u8> {
     out
 }
 
-/// refid: 138
+/// refid: 122
 fn jpeg_parts(jpeg: &[u8]) -> (Vec<(u8, Vec<u8>)>, Vec<u8>) {
     let mut segments = Vec::new();
     let mut at = 2;
@@ -303,7 +303,7 @@ struct Case {
     clockwise: bool,
 }
 
-/// refid: 139
+/// refid: 123
 fn check_turns_with_pillow(cases: &[Case]) {
     let paths: Vec<&Path> = cases.iter().flat_map(|case| [case.original.as_path(), case.saved.as_path()]).collect();
     let Some(descriptions) = pillow(&paths) else { return };
@@ -442,7 +442,7 @@ fn top_boxes(file: &[u8]) -> Vec<(String, Vec<u8>)> {
     parts
 }
 
-/// refid: 140
+/// refid: 124
 fn ravif_file() -> Vec<u8> {
     let (image, _) = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images/save/rgb8.png"));
     let mut encoded = Vec::new();
@@ -575,7 +575,7 @@ fn swapped(dpi: &str) -> String {
     format!("({y}, {x})")
 }
 
-/// refid: 141
+/// refid: 125
 fn check_lossless(work: &Work, adjust: bool) {
     let mut cases = Vec::new();
     for (name, bytes, start) in &lossless_files() {
@@ -616,12 +616,12 @@ fn check_lossless(work: &Work, adjust: bool) {
     let Some(descriptions) = pillow(&paths) else { return };
     for (case, pair) in cases.iter().zip(descriptions.chunks_exact(2)) {
         let name = case.saved.file_name().unwrap().to_str().unwrap();
-        // refid: 142
+        // refid: 126
         let color = read(&case.original).0.color();
         if color.bytes_per_pixel() > color.channel_count() {
             continue;
         }
-        // refid: 143
+        // refid: 127
         let start = if pair[0]["format"] == "TIFF" { 1 } else { case.start };
         let mut wanted = expected(&pillow_image(&pair[0], "stored0"), start, case.clockwise);
         if adjust {
@@ -747,7 +747,7 @@ fn ico_keeps_every_entry() {
     }
 }
 
-/// refid: 144
+/// refid: 128
 fn jpeg_tables(jpeg: &[u8]) -> HashMap<u8, Vec<u8>> {
     let mut tables = HashMap::new();
     for (marker, payload) in jpeg_parts(jpeg).0 {
@@ -760,7 +760,7 @@ fn jpeg_tables(jpeg: &[u8]) -> HashMap<u8, Vec<u8>> {
     tables
 }
 
-/// refid: 145
+/// refid: 129
 const LOSSY_TOLERANCE: f64 = 4.0;
 
 #[test]
@@ -848,7 +848,7 @@ fn lossy_webp_adjustments_write_lossless_webp() {
     }
 }
 
-/// refid: 146
+/// refid: 130
 fn avif_info(path: &Path) -> Option<String> {
     let output = Command::new("avifdec").arg("--info").arg(path).output().ok()?;
     assert!(output.status.success(), "avifdec cannot read {path:?}");
@@ -1022,7 +1022,7 @@ fn exif_block_gets_the_tag_without_moving_other_values() {
     assert_eq!(save_exif::orientation(&save_exif::minimal(6)), Some(6));
 }
 
-/// refid: 147
+/// refid: 131
 fn photo(width: u32, height: u32) -> image::RgbImage {
     let mut random = fastrand::Rng::with_seed(7);
     image::RgbImage::from_fn(width, height, |x, y| {
@@ -1043,7 +1043,7 @@ fn psnr(left: &DynamicImage, right: &DynamicImage) -> f64 {
     10.0 * (255.0 * 255.0 / (sum / left.len() as f64)).log10()
 }
 
-/// refid: 148
+/// refid: 132
 #[test]
 #[ignore]
 fn measure_avif_settings() {

@@ -1,4 +1,4 @@
-/// refid: 79
+/// refid: 65
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Orient {
     pub transpose: bool,
@@ -48,12 +48,11 @@ impl Orient {
         self == Orient::NORMAL
     }
 
-    /// refid: 80
     pub fn shown_size(self, width: u32, height: u32) -> (u32, u32) {
         if self.transpose { (height, width) } else { (width, height) }
     }
 
-    /// refid: 81
+    /// refid: 66
     pub fn to_stored(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
         let (shown_w, shown_h) = self.shown_size(width, height);
         let x = if self.flip_x { shown_w - 1 - x } else { x };

@@ -1,13 +1,13 @@
-## refid: 165
+## refid: 151
 
 ```text
-/// Brightness and contrast as the sliders show them (-100 to 100), and the Invert effect.
+/// Holds brightness and contrast as the sliders show them (-100 to 100), and the Invert effect.
 ```
 
-## refid: 166
+## refid: 152
 
 ```text
-/// Maps one colour value from 0.0 to 1.0. The curve is the one of GIMP's operation
+/// Maps one colour value from 0.0 to 1.0. The curve is the one of the GIMP operation
     /// gimp:brightness-contrast (app/operations/gimpoperationbrightnesscontrast.c).
 ```
 

@@ -44,13 +44,12 @@ pub struct Probe {
 }
 
 impl Probe {
-    /// refid: 70
     pub fn decoded_bytes(&self) -> u64 {
         u64::from(self.width) * u64::from(self.height) * 4
     }
 }
 
-/// refid: 71
+/// refid: 58
 trait Reason {
     fn reason(self) -> String;
 }
@@ -90,7 +89,7 @@ fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
     }
 }
 
-/// refid: 72
+/// refid: 59
 pub fn probe(path: &Path) -> Result<Probe, String> {
     let reader = open(path)?;
     let format = reader.format().ok_or(NOT_SUPPORTED)?;
@@ -110,7 +109,7 @@ fn orient_of(decoder: &mut impl ImageDecoder) -> Orient {
         .unwrap_or_default()
 }
 
-/// refid: 73
+/// refid: 60
 fn compact(mut frame: Frame) -> Frame {
     if frame.channels != 4 || frame.data.chunks_exact(4).any(|pixel| pixel[3] != 255) {
         return frame;
@@ -147,7 +146,7 @@ fn read_still(decoder: impl ImageDecoder) -> Result<Frame, String> {
     Ok(compact(frame))
 }
 
-/// refid: 74
+/// refid: 61
 fn frame_delay(delay: image::Delay) -> u32 {
     let (numerator, denominator) = delay.numer_denom_ms();
     let milliseconds = if denominator == 0 { 0 } else { numerator / denominator };
@@ -172,7 +171,7 @@ fn read_frames<'a>(
     Ok(())
 }
 
-/// refid: 75
+/// refid: 62
 pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Result<(), String> {
     let reader = open(path)?;
     match reader.format() {
@@ -247,7 +246,7 @@ fn digits_end(text: &[char], start: usize) -> usize {
     end
 }
 
-/// refid: 76
+/// refid: 63
 pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     let a: Vec<char> = left.chars().flat_map(char::to_lowercase).collect();
     let b: Vec<char> = right.chars().flat_map(char::to_lowercase).collect();
@@ -273,7 +272,6 @@ pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     (a.len() - i).cmp(&(b.len() - j)).then_with(|| left.cmp(right))
 }
 
-/// refid: 77
 pub fn list_folder(folder: &Path) -> Vec<Entry> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();

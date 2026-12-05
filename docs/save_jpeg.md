@@ -1,26 +1,27 @@
-## refid: 122
+## refid: 106
 
 ```text
-/// Table K.1 of ITU-T T.81 (luminance quantization), the base that libjpeg and the image crate scale.
+/// Holds table K.1 of ITU-T T.81 (luminance quantization). libjpeg and the image crate scale this table.
 ```
 
-## refid: 123
+## refid: 107
 
 ```text
-/// The segments between SOI and the first scan, and the offset where they end.
+/// Returns the segments between SOI and the first scan, and the offset where they end.
 ```
 
-## refid: 124
+## refid: 108
 
 ```text
-/// The lowest quality whose scaled standard table quantizes on average no coarser than the luminance table of
+/// Returns the lowest quality whose scaled standard table quantizes on average no coarser than the luminance table of
 /// the file. For a file written by libjpeg or the image crate this is the quality it was written with.
 ```
 
-## refid: 125
+## refid: 109
 
 ```text
-/// The encoded image with the metadata segments of the original in front of it. Left out: the Adobe segment
-/// (it names another colour transform) and the Multi-Picture Format block (its offsets point behind the old image).
+/// Returns the encoded image with the metadata segments of the original in front of it. Two segments are left
+/// out: the Adobe segment, because it names another colour transform, and the Multi-Picture Format block, because
+/// its offsets point behind the old image.
 ```
 

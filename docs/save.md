@@ -1,49 +1,51 @@
-## refid: 98
+## refid: 82
 
 ```text
-/// Orientation the file asks for now.
+/// Holds the orientation the file asks for now.
 ```
 
-## refid: 99
+## refid: 83
 
 ```text
-/// Orientation the view shows: `file_orient` followed by the user's rotations.
+/// Holds the orientation the view shows: `file_orient` followed by the rotations of the user.
 ```
 
-## refid: 100
+## refid: 84
 
 ```text
-/// The fastest speed of the encoder: 12 megapixels take 6.9 s on one core, speed 4 takes 42 s for a file 22 % smaller.
+/// 10 is the fastest speed of the encoder. 12 megapixels take 6.9 s on one core. Speed 4 takes 42 s
+/// for a file 22 % smaller.
 ```
 
-## refid: 101
+## refid: 85
 
 ```text
-/// The quality the image crate itself uses for AVIF; the quality of the original is not read.
+/// The image crate itself uses this quality for AVIF. The quality of the original is not read.
 ```
 
-## refid: 102
+## refid: 86
 
 ```text
-/// Applies the curve to the colour channels at the bit depth of the image; alpha stays.
+/// Applies the curve to the colour channels at the bit depth of the image. Alpha stays.
 ```
 
-## refid: 103
+## refid: 87
 
 ```text
 /// The image crate decodes one entry of an ICO file, so each entry is decoded as a file of its own.
 ```
 
-## refid: 104
+## refid: 88
 
 ```text
-/// Writes a temporary file in the folder of the original and renames it over the original: after any error the
-/// original is the old file as a whole.
+/// Writes a temporary file in the folder of the original and renames it over the original. After
+/// any error the original is still the whole old file.
 ```
 
-## refid: 105
+## refid: 89
 
 ```text
-// The file is renamed also on a file system that cannot sync a folder.
+// An error of the folder sync is dropped: the file is renamed also on a file system that
+        // cannot sync a folder.
 ```
 

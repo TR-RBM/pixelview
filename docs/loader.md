@@ -1,50 +1,37 @@
-## refid: 70
+## refid: 58
 
 ```text
-/// Memory of the decoded image at 4 bytes per pixel.
-```
-
-## refid: 71
-
-```text
-/// The reason shown below the file name. The texts of the decoders name internals of the file
+/// Returns the reason shown below the file name. The texts of the decoders name internals of the file
 /// (markers, chunks, byte offsets), so only the kind of the failure is passed on.
 ```
 
-## refid: 72
+## refid: 59
 
 ```text
 /// Reads the file header only.
 ```
 
-## refid: 73
+## refid: 60
 
 ```text
 /// Drops an alpha channel that is opaque everywhere, which saves a quarter of the memory.
 ```
 
-## refid: 74
+## refid: 61
 
 ```text
-/// Browsers show a frame with a delay of 10 ms or less for 100 ms; files rely on it.
+/// Browsers show a frame with a delay of 10 ms or less for 100 ms, and files rely on it.
 ```
 
-## refid: 75
+## refid: 62
 
 ```text
-/// Decodes the file and hands each frame to `sink` with the orientation the file asks for.
-/// A still image gives one frame. `sink` returns false to stop.
+/// `sink` gets each frame with the orientation the file asks for and returns false to stop.
 ```
 
-## refid: 76
+## refid: 63
 
 ```text
 /// Orders names as file managers do: without regard to case, and digit runs by their number.
-```
-
-## refid: 77
-
-```text
-/// Lists the files of `folder` that have a supported extension. Files of other formats are left out.
 ```
 

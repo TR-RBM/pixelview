@@ -1,76 +1,53 @@
-## refid: 167
+## refid: 156
 
 ```text
-/// The time picker's fields: hours, minutes, seconds, milliseconds.
+/// `values` holds the fields of the time picker: hours, minutes, seconds and milliseconds.
 ```
 
-## refid: 168
+## refid: 157
 
 ```text
-/// The next digit starts a new number in the focused field.
+/// If true, the next digit starts a new number in the focused field.
 ```
 
-## refid: 169
+## refid: 158
 
 ```text
 /// The interval slider is logarithmic, so that short intervals get as much room as long ones.
 ```
 
-## refid: 170
+## refid: 159
 
 ```text
-/// What the panel shows.
+/// Returns the panel and the strip between it and the top and right edge of the window.
 ```
 
-## refid: 171
+## refid: 160
 
 ```text
-/// The panel and the strip between it and the window's top and right edge.
+/// Draws a filled circle. Each edge pixel is covered by the share of its 4 x 4 sample points inside.
 ```
 
-## refid: 172
+## refid: 161
 
 ```text
-/// Slider position from 0 to 1 for a pointer at `x`.
+/// Draws a box with lines of text, centred at (`centre_x`, `centre_y`), and returns its rectangle.
+/// A line is its text, whether it is bold, and its colour.
 ```
 
-## refid: 173
+## refid: 162
 
 ```text
-/// Panel width for a pointer that drags the left edge to `x`.
+/// Draws the name of a file that could not be opened and the reason in the middle of the window.
 ```
 
-## refid: 174
+## refid: 163
 
 ```text
-/// A filled circle; each edge pixel is covered by the share of its 4 x 4 sample points inside.
+/// Holds the question whether to decode an image that needs a lot of memory.
 ```
 
-## refid: 175
-
-```text
-/// A box with lines of text, centred at (`centre_x`, `centre_y`). Returns its rectangle.
-```
-
-## refid: 176
-
-```text
-/// The name of a file that could not be opened and the reason, in the middle of the window.
-```
-
-## refid: 177
-
-```text
-/// A short notice at the bottom of the window.
-```
-
-## refid: 178
-
-```text
-/// The question whether to decode an image that needs a lot of memory.
-```
-
-## refid: 179
+## refid: 164
 
 ```text
 /// Breaks a path into lines of at most `columns` characters, after a slash where one is in reach.

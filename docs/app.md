@@ -1,15 +1,15 @@
 ## refid: 1
 
 ```text
-/// One gigabyte as the SI defines it.
+/// The limit is one gigabyte as the SI defines it.
 ```
 
 ## refid: 2
 
 ```text
-/// The most memory the images beside the shown one may hold: the image shown before and the one
-/// loaded ahead. Chosen so that one photo of 50 megapixels (150 MB at 3 bytes per pixel) or the
-/// two neighbours of a 12 megapixel photo fit; images above it are decoded when they are opened.
+/// The image shown before and the image loaded ahead may hold this much memory together. One photo
+/// of 50 megapixels fits (150 MB at 3 bytes per pixel), and so do the two neighbours of a
+/// 12 megapixel photo. A larger image is decoded when it is opened.
 ```
 
 ## refid: 3
@@ -21,88 +21,61 @@
 ## refid: 4
 
 ```text
-/// The size of the window in window mode while none is stored: the default size of winit.
+/// The window has this size in window mode until the config file holds one. winit uses the same
+/// size by default.
 ```
 
 ## refid: 5
 
 ```text
-/// Carries messages from worker threads to the event loop and wakes it.
+/// The settings panel hides this long after the last movement of the pointer. The user chose the
+/// value.
 ```
 
 ## refid: 6
 
 ```text
-/// An image that is decoded ahead of its turn in the slideshow.
+/// The shown image stays until the first frame of `path` arrives.
 ```
 
 ## refid: 7
 
 ```text
-/// Starts decoding `path`. The image shown now stays until the first frame arrives.
+/// Lists the folder and loads the next image. This work waits until the image is drawn.
 ```
 
 ## refid: 8
 
 ```text
-/// The work that waits until the image is drawn: listing the folder and loading the next image.
+/// The window asks to stay above the other windows only in window mode. Some window managers
+    /// (awesome) take a window out of fullscreen mode when it asks for that, and a fullscreen
+    /// window covers the other windows anyway.
 ```
 
 ## refid: 9
 
 ```text
-/// Fits the image to the window, or keeps the zoom level if the user has zoomed.
+/// An image that is still loading is not moved, so that no image goes to the trash before the
+    /// user has seen it.
 ```
 
 ## refid: 10
 
 ```text
-/// The image `offset` places after the current one, in slideshow order while a slideshow runs.
+// The first position after the pointer enters the window is not a movement. Moving the image
+        // does not show the panel.
 ```
 
 ## refid: 11
 
 ```text
-/// Asks to stay above the other windows only in window mode: some window managers (awesome)
-    /// take a window out of fullscreen mode when it asks for that, and a fullscreen window covers
-    /// the other windows anyway.
+// A folder listing read before a file went to the trash still names that file.
 ```
 
 ## refid: 12
 
 ```text
-/// Does what is due at `now` and returns when to wake up next.
-```
-
-## refid: 13
-
-```text
 // The window starts with the size of the monitor, so that the buffer of the first
             // frame is allocated once and at its final size.
-```
-
-## refid: 184
-
-```text
-/// Only an image that is on the screen is moved, never one that is still loading.
-```
-
-## refid: 185
-
-```text
-// A listing read before a file was moved to the trash still names that file.
-```
-
-## refid: 189
-
-```text
-/// How long the settings panel stays after the last movement of the pointer. The user set 2 seconds.
-```
-
-## refid: 190
-
-```text
-// The first position after the pointer has entered the window is not a movement, and moving
-        // the image does not call the panel.
 ```
 

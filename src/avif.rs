@@ -22,7 +22,7 @@ pub struct AvifInfo {
 const NO_SIZE: &str = "Image size is missing in the file header";
 const NO_SEQUENCE: &str = "Not an animated AVIF file";
 
-/// refid: 14
+/// refid: 13
 fn container_orient(turns: Option<u8>, mirror: Option<u8>) -> Orient {
     let mut orient = Orient::NORMAL;
     for _ in 0..turns.unwrap_or(0) {
@@ -36,7 +36,7 @@ fn container_orient(turns: Option<u8>, mirror: Option<u8>) -> Orient {
     orient
 }
 
-/// refid: 15
+/// refid: 14
 fn orientation(tag: Option<u16>, turns: Option<u8>, mirror: Option<u8>) -> Orient {
     match (tag, turns.is_some() || mirror.is_some()) {
         (Some(tag), false) => Orient::from_exif(tag),
@@ -87,8 +87,8 @@ pub fn probe(path: &Path) -> Result<AvifInfo, String> {
     probe_from(&mut file, len)
 }
 
-/// refid: 16
 struct Samples {
+    /// refid: 15
     places: Vec<(u64, usize)>,
     width: u32,
     height: u32,
@@ -103,7 +103,7 @@ fn is_av1(track: &Track) -> Option<(u32, u32)> {
     }
 }
 
-/// refid: 17
+/// refid: 16
 fn samples(track: &Track, len: u64) -> Result<Samples, String> {
     let (width, height) = is_av1(track).ok_or(DAMAGED)?;
     let (Some(stsc), Some(stco), Some(stsz)) = (&track.stsc, &track.stco, &track.stsz) else {
@@ -137,7 +137,7 @@ fn samples(track: &Track, len: u64) -> Result<Samples, String> {
     Ok(Samples { places, width, height })
 }
 
-/// refid: 18
+/// refid: 17
 fn delays(timescale: u64, runs: impl Iterator<Item = (u32, u32)>, frames: usize) -> Result<Vec<u32>, String> {
     let timescale = u128::from(timescale);
     if timescale == 0 {
@@ -170,7 +170,6 @@ fn decoder(samples: &Samples) -> Result<dav1d::Decoder, String> {
     dav1d::Decoder::with_settings(&settings).map_err(|error| format!("AV1 decoder cannot start ({error})"))
 }
 
-/// refid: 19
 fn decode<R: Read + Seek>(
     decoder: &mut dav1d::Decoder,
     file: &mut R,
@@ -351,7 +350,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images")
     }
 
-    /// refid: 20
+    /// refid: 18
     fn manifest() -> Vec<Row> {
         let text = std::fs::read_to_string(images().join("manifest.tsv")).unwrap();
         let mut rows = Vec::new();
@@ -405,7 +404,7 @@ mod tests {
         }
     }
 
-    /// refid: 21
+    /// refid: 19
     fn header_bytes(bytes: &[u8]) -> u64 {
         let mut at = 0;
         let mut total = 0;
@@ -450,7 +449,7 @@ mod tests {
         assert!(rows.iter().any(|row| row.path == "avif-exif-1-irot-1.avif" && row.orientation == 8));
     }
 
-    /// refid: 22
+    /// refid: 20
     #[test]
     fn probe_agrees_with_other_readers() {
         for row in manifest().iter().filter(|row| row.frames == 1) {
@@ -471,7 +470,7 @@ mod tests {
         }
     }
 
-    /// refid: 23
+    /// refid: 21
     #[test]
     fn orientation_puts_the_marks_right() {
         let marks = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
@@ -513,7 +512,7 @@ mod tests {
         println!("{}", report.join("\n"));
     }
 
-    /// refid: 24
+    /// refid: 22
     fn sample_entry_width(bytes: &[u8]) -> usize {
         let find = |from: usize, word: &[u8]| from + bytes[from..].windows(4).position(|window| window == word).unwrap();
         find(find(find(0, b"moov"), b"stsd"), b"av01") + 4 + 24
@@ -605,7 +604,7 @@ mod tests {
         assert_eq!(delays(1, [(u32::MAX, u32::MAX)].into_iter(), 2), Ok(vec![u32::MAX, u32::MAX]));
     }
 
-    /// refid: 25
+    /// refid: 23
     fn avifdec_durations(path: &Path) -> (Vec<u64>, u64) {
         let output = Command::new("avifdec").arg("--info").arg(path).output().expect("avifdec is not installed");
         let text = String::from_utf8(output.stdout).unwrap();
@@ -625,7 +624,7 @@ mod tests {
         (durations, timescale)
     }
 
-    /// refid: 26
+    /// refid: 24
     fn compare_with_avifdec(row: &Row, folder: &Path) -> u32 {
         let path = images().join(&row.path);
         let frames = frames_of(&read(row)).unwrap_or_else(|error| panic!("{}: {error}", row.path));
@@ -664,7 +663,7 @@ mod tests {
         largest
     }
 
-    /// refid: 27
+    /// refid: 25
     const TOLERANCE: u32 = 129;
 
     #[test]

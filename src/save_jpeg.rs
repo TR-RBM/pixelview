@@ -17,7 +17,7 @@ const MAX_PAYLOAD: usize = 0xFFFF - 2;
 
 const DAMAGED: &str = "Save failed: damaged JPEG file";
 
-/// refid: 122
+/// refid: 106
 const STANDARD_LUMA: [u16; 64] = [
     16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29,
     51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120,
@@ -45,7 +45,7 @@ impl Segment {
     }
 }
 
-/// refid: 123
+/// refid: 107
 fn header(data: &[u8]) -> Result<(Vec<Segment>, usize), String> {
     if data.get(..2) != Some(&[0xFF, SOI]) {
         return Err(DAMAGED.into());
@@ -126,7 +126,7 @@ fn scaled_luma_sum(quality: u32) -> u32 {
     STANDARD_LUMA.iter().map(|base| ((u32::from(*base) * scale + 50) / 100).clamp(1, 255)).sum()
 }
 
-/// refid: 124
+/// refid: 108
 pub fn quality(data: &[u8]) -> Option<u8> {
     let (segments, _) = header(data).ok()?;
     let frame = segments.iter().find(|segment| segment.is_frame_header())?;
@@ -162,7 +162,7 @@ fn jfif_segment(original: &[u8], swap_density: bool) -> Option<Vec<u8>> {
     Some(jfif)
 }
 
-/// refid: 125
+/// refid: 109
 pub fn with_metadata_of(
     encoded: &[u8],
     original: &[u8],

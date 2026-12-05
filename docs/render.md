@@ -1,97 +1,96 @@
-## refid: 82
+## refid: 67
 
 ```text
-/// The window's pixels as 0x00RRGGBB, rows top to bottom.
+/// Holds the pixels of the window as 0x00RRGGBB. The rows run from top to bottom.
 ```
 
-## refid: 83
+## refid: 68
 
 ```text
-/// Where the shown image lies in the window: `scale` window pixels per image pixel, top-left corner at (`x`, `y`).
+/// Says where the shown image lies in the window: `scale` window pixels per image pixel, with the
+/// top-left corner at (`x`, `y`).
 ```
 
-## refid: 84
+## refid: 69
 
 ```text
 /// Changes the scale and keeps the image point under (`anchor_x`, `anchor_y`) in place.
 ```
 
-## refid: 85
+## refid: 70
 
 ```text
-/// Window pixels whose centers lie on the image.
+/// Returns the window pixels whose centres lie on the image.
 ```
 
-## refid: 86
+## refid: 71
 
 ```text
 /// Blends `over` onto `under` by `coverage` (0 to 255) in linear light.
 ```
 
-## refid: 87
+## refid: 72
 
 ```text
-/// The tone curve of the adjustments, ready for both drawing paths.
+/// Holds the tone curve of the adjustments for both drawing paths: `direct` takes an sRGB value,
+/// `from_linear` takes a value in linear light.
 ```
 
-## refid: 88
+## refid: 73
 
 ```text
-/// Colour of the window where no image lies.
+/// Returns the colour of the window where no image lies.
 ```
 
-## refid: 89
+## refid: 74
 
 ```text
 /// Below this much work per thread, starting the thread costs more than it saves.
 ```
 
-## refid: 90
+## refid: 75
 
 ```text
 /// Runs `job` on parts of `range` on several threads. `work` is the number of pixels to read or write.
 ```
 
-## refid: 91
+## refid: 76
 
 ```text
 /// Lets threads write to pixels of one buffer. Each caller writes its own set of pixels.
 ```
 
-## refid: 92
+## refid: 77
 
 ```text
-/// Draws the background and the image into `clip`.
+/// Returns for each window column and each window row of `area` the range of shown image pixels
+/// it covers, as fractions.
 ```
 
-## refid: 93
+## refid: 78
 
 ```text
-/// Per window column and row of `area`: the range of shown image pixels it covers, as fractions.
+/// Returns the window pixel index for position `along` on the axis that follows stored x and
+/// `across` on the other axis.
 ```
 
-## refid: 94
+## refid: 79
 
 ```text
-/// Window pixel index for position `along` on the axis that follows stored x and `across` on the other.
+/// Takes one image pixel per window pixel. This path draws a view at 100 % or enlarged.
 ```
 
-## refid: 95
+## refid: 80
 
 ```text
-/// One image pixel per window pixel, for a view at 100 % or enlarged.
+/// Holds the share of stored pixels of a window pixel along one axis: the whole pixels
+/// `first..=last`, of which the first and the last count only in part.
 ```
 
-## refid: 96
+## refid: 81
 
 ```text
-/// A window pixel's share of stored pixels along one axis: whole pixels `first..=last`,
-/// of which the first and the last count only in part.
-```
-
-## refid: 97
-
-```text
-/// The average of all image pixels under each window pixel, taken in linear light, for a reduced view.
+/// Takes the average of all image pixels under each window pixel in linear light. This path draws
+/// a reduced view.
 ```
 

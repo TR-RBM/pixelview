@@ -1,23 +1,23 @@
-## refid: 149
+## refid: 133
 
 ```text
-/// The EXIF directory lies in the first directory, the interoperability directory in the EXIF directory.
+/// The EXIF directory lies in the first directory, and the interoperability directory lies in the EXIF directory.
 ```
 
-## refid: 150
+## refid: 134
 
 ```text
-/// The tags of the first directory that describe the picture and not the layout of its pixel data: description,
+/// Lists the tags of the first directory that describe the picture and not the layout of its pixel data: description,
 /// maker, model, resolution, software, date, artist, host, copyright, XMP, IPTC, Photoshop, EXIF and GPS.
 ```
 
-## refid: 151
+## refid: 135
 
 ```text
 /// Copies the entry with its value into this file, in the byte order of this file.
 ```
 
-## refid: 152
+## refid: 136
 
 ```text
 /// Appends a new first directory to the encoded file: its own entries and the kept entries of the original with

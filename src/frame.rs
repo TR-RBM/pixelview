@@ -1,10 +1,10 @@
 pub struct Frame {
     pub width: u32,
     pub height: u32,
-    /// refid: 67
+    /// refid: 55
     pub channels: u8,
     pub data: Vec<u8>,
-    /// refid: 68
+    /// refid: 56
     pub delay_ms: u32,
 }
 
