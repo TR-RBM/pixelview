@@ -1,10 +1,15 @@
 # pixelview
 
+![Rust edition 2024](https://img.shields.io/badge/Rust-edition%202024-orange?logo=rust)
+![Last commit](https://img.shields.io/github/last-commit/TR-RBM/pixelview)
+
 pixelview is an image viewer for Linux. It draws on the CPU and opens JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF and ICO files.
+
+![pixelview shows a picture in fullscreen mode, with the settings panel at the top right](assets/screenshot.png)
 
 ## Install
 
-The build needs Rust and the library dav1d (Arch: `pacman -S dav1d`).
+The build needs Rust and the library dav1d (Arch Linux: `pacman -S dav1d`). These commands build pixelview, install it to `~/.local/bin` and add it to the programs that file managers offer for images.
 
 ```
 cargo build --release
@@ -18,37 +23,60 @@ install -m 644 pixelview.desktop ~/.local/share/applications/pixelview.desktop
 pixelview FILE
 ```
 
+> [!WARNING]
+> <kbd>Ctrl</kbd>+<kbd>S</kbd> overwrites the image file. pixelview keeps no copy of the old file.
+
 | Key | Action |
 |---|---|
-| Right Arrow, D, W | Next image in the folder |
-| Left Arrow, A, S | Previous image in the folder |
-| Mouse wheel, +, - | Zoom |
+| <kbd>Right Arrow</kbd>, <kbd>D</kbd>, <kbd>W</kbd> | Show the next image of the folder |
+| <kbd>Left Arrow</kbd>, <kbd>A</kbd>, <kbd>S</kbd> | Show the previous image of the folder |
+| Mouse wheel, <kbd>+</kbd>, <kbd>-</kbd> | Zoom in or out |
 | Drag with the left mouse button | Move the image |
-| C | Fit to window |
-| R, Shift+R | Rotate right or left |
-| Ctrl+S | Save rotation, adjustments and effects to the file |
-| F5 | Start or stop the slideshow |
-| Space | Pause or continue the slideshow or an animation |
-| , and . | Previous or next frame of an animation |
-| Delete | Move the image to the trash and show the next image (needs Thunar and gio) |
-| F11 | Fullscreen |
-| H | Show or hide the keyboard shortcuts |
-| Escape | Quit |
+| <kbd>C</kbd> | Fit the image to the window |
+| <kbd>R</kbd> | Rotate the image to the right |
+| <kbd>Shift</kbd>+<kbd>R</kbd> | Rotate the image to the left |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save rotation, adjustments and effects to the file |
+| <kbd>Delete</kbd> | Move the image to the trash and show the next image |
+| <kbd>F5</kbd> | Start or stop the slideshow |
+| <kbd>Space</kbd> | Pause or continue the slideshow or an animation |
+| <kbd>,</kbd> | Show the previous frame of an animation |
+| <kbd>.</kbd> | Show the next frame of an animation |
+| <kbd>F11</kbd> | Switch fullscreen mode on or off |
+| <kbd>H</kbd> | Show or hide the keyboard shortcuts |
+| <kbd>Escape</kbd> | Quit |
 
-Move the mouse pointer to show the settings panel. It hides after 2 seconds without a movement, unless the pointer is on it.
+> [!NOTE]
+> <kbd>Delete</kbd> works only if Thunar and gio are installed. Thunar lists the trash and restores a file from it.
 
-Settings and the window state are stored in `$XDG_CONFIG_HOME/pixelview/config.toml` (default `~/.config/pixelview/config.toml`).
+## Settings
+
+Move the mouse pointer to show the settings panel. The panel hides after 2 seconds without a movement, unless the pointer is on it.
+
+pixelview stores the settings and the window state in `$XDG_CONFIG_HOME/pixelview/config.toml` (default `~/.config/pixelview/config.toml`).
 
 ## Test
 
-The tests need Python 3 with Pillow and numpy, ImageMagick, libavif (avifenc, avifdec), exiv2 and xdotool.
+<details>
+<summary>Run the unit tests and the tests with simulated input</summary>
+
+The tests need Python 3 with Pillow and numpy, ImageMagick, libavif (avifenc, avifdec), exiv2 and xdotool. The first command draws the test images, the second command runs the unit tests.
 
 ```
 python3 tests/make_images.py
 cargo test
 ```
 
-These scripts start the viewer on an X display and control it with xdotool. Use a test display (Xvfb with a window manager), not the desktop you work on.
+> [!CAUTION]
+> The scripts below move the mouse pointer and press keys on the X display they are given. Give them a test display, not the desktop you work on.
+
+Start a test display with a window manager, for example awesome:
+
+```
+Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp &
+DISPLAY=:99 awesome -c /etc/xdg/awesome/rc.lua &
+```
+
+Then run the scripts with the program and the display:
 
 ```
 python3 tests/check_view.py target/release/pixelview :99
@@ -56,10 +84,16 @@ python3 tests/input_test.py target/release/pixelview :99
 python3 tests/measure.py target/release/pixelview :99
 ```
 
+</details>
+
 ## Comments
 
-The comments of the source files are in `docs/`, moved there by [codecleaner](https://github.com/TR-RBM/codecleaner). `codecleanup --in=src/ --docs=docs/ --restore` puts them back into the code.
+The comments of the source files are in `docs/`. [codecleaner](https://github.com/TR-RBM/codecleaner) moved them there and left a `refid` in the code. This command puts them back into the code:
+
+```
+codecleanup --in=src/ --docs=docs/ --restore
+```
 
 ## Font
 
-The texts are drawn in Mononoki (SIL Open Font License 1.1, see `assets/fonts/LICENSE-mononoki.txt`).
+pixelview draws its texts in Mononoki (SIL Open Font License 1.1, see [LICENSE-mononoki.txt](assets/fonts/LICENSE-mononoki.txt)).
