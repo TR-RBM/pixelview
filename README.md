@@ -56,6 +56,9 @@ pixelview stores the settings and the window state in `$XDG_CONFIG_HOME/pixelvie
 
 ## Test
 
+> [!CAUTION]
+> The scripts `check_view.py`, `input_test.py` and `measure.py` move the mouse pointer and press keys on the X display they are given. Give them a test display, not the desktop you work on.
+
 <details>
 <summary>Run the unit tests and the tests with simulated input</summary>
 
@@ -65,9 +68,6 @@ The tests need Python 3 with Pillow and numpy, ImageMagick, libavif (avifenc, av
 python3 tests/make_images.py
 cargo test
 ```
-
-> [!CAUTION]
-> The scripts below move the mouse pointer and press keys on the X display they are given. Give them a test display, not the desktop you work on.
 
 Start a test display with a window manager, for example awesome:
 
