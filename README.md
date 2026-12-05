@@ -2,6 +2,7 @@
 
 ![Rust edition 2024](https://img.shields.io/badge/Rust-edition%202024-orange?logo=rust)
 ![Last commit](https://img.shields.io/github/last-commit/TR-RBM/pixelview)
+![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
 
 pixelview is an image viewer for Linux. It draws on the CPU and opens JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF and ICO files.
 
@@ -94,6 +95,8 @@ The comments of the source files are in `docs/`. [codecleaner](https://github.co
 codecleanup --in=src/ --docs=docs/ --restore
 ```
 
-## Font
+## License
 
-pixelview draws its texts in Mononoki (SIL Open Font License 1.1, see [LICENSE-mononoki.txt](assets/fonts/LICENSE-mononoki.txt)).
+pixelview is licensed under the Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+pixelview draws its texts in the font Mononoki, which is licensed under the SIL Open Font License 1.1, see [LICENSE-mononoki.txt](assets/fonts/LICENSE-mononoki.txt).

@@ -3,6 +3,7 @@ name = "pixelview"
 version = "0.1.0"
 edition = "2024"
 description = "A native image viewer for Linux that draws on the CPU"
+license = "Apache-2.0"
 
 [dependencies]
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico", "avif", "avif-native"] }
