@@ -19,9 +19,9 @@ use crate::{save_avif, save_gif, save_jpeg, save_png, save_tiff, save_webp};
 
 pub struct SaveRequest<'a> {
     pub path: &'a Path,
-    /// refid: 82
+    /// refid: 84
     pub file_orient: Orient,
-    /// refid: 83
+    /// refid: 85
     pub view_orient: Orient,
     pub adjust: Adjust,
 }
@@ -33,9 +33,9 @@ pub enum Saved {
     Pixels,
 }
 
-/// refid: 84
+/// refid: 86
 const AVIF_SPEED: u8 = 10;
-/// refid: 85
+/// refid: 87
 const AVIF_QUALITY: u8 = 80;
 const GIF_COLORS: usize = 256;
 const ICO_ENTRY: usize = 16;
@@ -104,7 +104,7 @@ impl Pixels {
         Pixels { width, height, color: self.color, data }
     }
 
-    /// refid: 86
+    /// refid: 88
     fn adjusted(mut self, adjust: Adjust) -> Pixels {
         if adjust.is_unchanged() {
             return self;
@@ -231,7 +231,7 @@ fn gif(original: &[u8], request: &SaveRequest) -> Result<Vec<u8>, String> {
     Ok(encoded)
 }
 
-/// refid: 87
+/// refid: 89
 fn ico(original: &[u8], request: &SaveRequest) -> Result<Vec<u8>, String> {
     const DAMAGED: &str = "Save failed: damaged ICO file";
     if original.get(2) == Some(&2) {
@@ -332,7 +332,7 @@ fn build(original: &[u8], request: &SaveRequest) -> Result<(Vec<u8>, Saved), Str
     Ok((bytes?, Saved::Pixels))
 }
 
-/// refid: 88
+/// refid: 90
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let mut name = OsString::from(".");
@@ -350,7 +350,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         fs::rename(&temporary, path)
     })();
     match written {
-        // refid: 89
+        // refid: 91
         Ok(()) => drop(fs::File::open(folder).and_then(|folder| folder.sync_all())),
         Err(_) => drop(fs::remove_file(&temporary)),
     }

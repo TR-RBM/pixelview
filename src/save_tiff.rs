@@ -5,10 +5,10 @@ const Y_RESOLUTION: u16 = 283;
 const EXIF_IFD: u16 = 34665;
 const GPS_IFD: u16 = 34853;
 const INTEROPERABILITY_IFD: u16 = 40965;
-/// refid: 133
+/// refid: 135
 const SUB_DIRECTORIES: u8 = 2;
 
-/// refid: 134
+/// refid: 136
 const KEPT: [u16; 16] =
     [270, 271, 272, X_RESOLUTION, Y_RESOLUTION, 296, 305, 306, 315, 316, 700, 33432, 33723, 34377, EXIF_IFD, GPS_IFD];
 
@@ -108,7 +108,7 @@ impl Writer {
         self.data.len() as u32
     }
 
-    /// refid: 135
+    /// refid: 137
     fn copy(&mut self, old: &Tiff, entry: &Entry, depth: u8) -> Option<Entry> {
         if matches!(entry.tag, EXIF_IFD | GPS_IFD | INTEROPERABILITY_IFD) {
             if depth == SUB_DIRECTORIES {
@@ -152,7 +152,7 @@ impl Writer {
     }
 }
 
-/// refid: 136
+/// refid: 138
 pub fn with_metadata_of(encoded: Vec<u8>, original: &[u8], transposed: bool) -> Result<Vec<u8>, String> {
     let old = Tiff::open(original).ok_or(DAMAGED)?;
     let (old_entries, _) = old.first().ok_or(DAMAGED)?;

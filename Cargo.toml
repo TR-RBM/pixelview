@@ -18,6 +18,9 @@ mp4parse = "0.17"
 dav1d = "0.11.1"
 little_exif = "0.6.23"
 
+[build-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

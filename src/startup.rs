@@ -8,17 +8,17 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask};
 
-/// refid: 139
+/// refid: 141
 const PATIENCE: Duration = Duration::from_millis(500);
 
-/// refid: 140
+/// refid: 142
 pub struct Gate {
     reached: Arc<AtomicBool>,
     deadline: Instant,
 }
 
 impl Gate {
-    /// refid: 141
+    /// refid: 143
     pub fn new(window: &Window, wake: impl Fn() + Send + 'static) -> Option<Gate> {
         let id = match window.window_handle().ok()?.as_raw() {
             RawWindowHandle::Xlib(handle) => u32::try_from(handle.window).ok()?,
@@ -52,7 +52,7 @@ impl Gate {
     }
 }
 
-/// refid: 142
+/// refid: 144
 fn watch(window: u32) -> Option<()> {
     let (connection, screen) = x11rb::connect(None).ok()?;
     let root = connection.setup().roots.get(screen)?.root;

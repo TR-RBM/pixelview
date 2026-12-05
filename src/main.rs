@@ -39,7 +39,7 @@ Options:
   --version  Show the version";
 
 fn main() {
-    // refid: 64
+    // refid: 66
     unsafe { std::env::set_var("XCOMPOSEFILE", "/dev/null") };
 
     let mut timing = false;

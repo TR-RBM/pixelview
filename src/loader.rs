@@ -49,7 +49,7 @@ impl Probe {
     }
 }
 
-/// refid: 58
+/// refid: 60
 trait Reason {
     fn reason(self) -> String;
 }
@@ -89,7 +89,7 @@ fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
     }
 }
 
-/// refid: 59
+/// refid: 61
 pub fn probe(path: &Path) -> Result<Probe, String> {
     let reader = open(path)?;
     let format = reader.format().ok_or(NOT_SUPPORTED)?;
@@ -109,7 +109,7 @@ fn orient_of(decoder: &mut impl ImageDecoder) -> Orient {
         .unwrap_or_default()
 }
 
-/// refid: 60
+/// refid: 62
 fn compact(mut frame: Frame) -> Frame {
     if frame.channels != 4 || frame.data.chunks_exact(4).any(|pixel| pixel[3] != 255) {
         return frame;
@@ -146,7 +146,7 @@ fn read_still(decoder: impl ImageDecoder) -> Result<Frame, String> {
     Ok(compact(frame))
 }
 
-/// refid: 61
+/// refid: 63
 fn frame_delay(delay: image::Delay) -> u32 {
     let (numerator, denominator) = delay.numer_denom_ms();
     let milliseconds = if denominator == 0 { 0 } else { numerator / denominator };
@@ -171,7 +171,7 @@ fn read_frames<'a>(
     Ok(())
 }
 
-/// refid: 62
+/// refid: 64
 pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Result<(), String> {
     let reader = open(path)?;
     match reader.format() {
@@ -246,7 +246,7 @@ fn digits_end(text: &[char], start: usize) -> usize {
     end
 }
 
-/// refid: 63
+/// refid: 65
 pub fn natural_cmp(left: &str, right: &str) -> Ordering {
     let a: Vec<char> = left.chars().flat_map(char::to_lowercase).collect();
     let b: Vec<char> = right.chars().flat_map(char::to_lowercase).collect();

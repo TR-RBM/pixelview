@@ -48,7 +48,7 @@ fn is_critical(kind: &[u8; 4]) -> bool {
     kind[0].is_ascii_uppercase()
 }
 
-/// refid: 110
+/// refid: 112
 fn push_kept(out: &mut Vec<u8>, chunk: &Chunk, width: u32, height: u32, transposed: bool) {
     match &chunk.kind {
         b"eXIf" => {

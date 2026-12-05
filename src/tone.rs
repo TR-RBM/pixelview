@@ -1,4 +1,4 @@
-/// refid: 151
+/// refid: 153
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Adjust {
     pub brightness: i32,
@@ -11,7 +11,7 @@ impl Adjust {
         self == Adjust::default()
     }
 
-    /// refid: 152
+    /// refid: 154
     pub fn map(self, value: f64) -> f64 {
         let brightness = f64::from(self.brightness) / 200.0;
         let mut value = if brightness < 0.0 {

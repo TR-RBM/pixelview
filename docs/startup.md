@@ -1,4 +1,4 @@
-## refid: 139
+## refid: 141
 
 ```text
 /// The first frame waits this long for a window manager that lists fullscreen as supported and then
@@ -7,7 +7,7 @@
 /// window manager needs longer, the frame in the first window size is visible again.
 ```
 
-## refid: 140
+## refid: 142
 
 ```text
 /// A window that starts in fullscreen mode is first shown by the window manager like any other
@@ -17,13 +17,13 @@
 /// shown. The gate does not use that, because awesome 4.3 then keeps its bar above the window.
 ```
 
-## refid: 141
+## refid: 143
 
 ```text
 /// Returns None outside X11. `wake` is called from another thread when the gate opens.
 ```
 
-## refid: 142
+## refid: 144
 
 ```text
 /// Returns when the window is fullscreen, or at once when no window manager offers fullscreen.

@@ -16,7 +16,7 @@ fn skip_blocks(data: &[u8], mut at: usize) -> Option<usize> {
     }
 }
 
-/// refid: 105
+/// refid: 107
 pub fn loop_count(data: &[u8]) -> Option<u16> {
     let mut at = 13 + color_table(*data.get(10)?);
     loop {

@@ -55,6 +55,12 @@ Move the mouse pointer to show the settings panel. The panel hides after 2 secon
 
 pixelview stores the settings and the window state in `$XDG_CONFIG_HOME/pixelview/config.toml` (default `~/.config/pixelview/config.toml`).
 
+## Icons
+
+![The 31 icons of the settings panel](assets/icons-overview.png)
+
+The icons of the settings panel are the PNG files in `assets/icons`, each 16 x 16 pixels. To change an icon, edit its file and build pixelview again.
+
 ## Test
 
 > [!CAUTION]

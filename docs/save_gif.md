@@ -1,4 +1,4 @@
-## refid: 105
+## refid: 107
 
 ```text
 /// Returns the raw loop count of the Netscape extension (0 means endless), or None for a file without the

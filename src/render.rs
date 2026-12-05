@@ -60,7 +60,7 @@ impl Rect {
     }
 }
 
-/// refid: 67
+/// refid: 69
 pub struct Target<'a> {
     pub pixels: &'a mut [u32],
     pub width: usize,
@@ -73,7 +73,7 @@ impl Target<'_> {
     }
 }
 
-/// refid: 68
+/// refid: 70
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct View {
     pub scale: f64,
@@ -97,13 +97,13 @@ impl View {
         }
     }
 
-    /// refid: 69
+    /// refid: 71
     pub fn zoomed(self, scale: f64, anchor_x: f64, anchor_y: f64) -> View {
         let ratio = scale / self.scale;
         View { scale, x: anchor_x - (anchor_x - self.x) * ratio, y: anchor_y - (anchor_y - self.y) * ratio }
     }
 
-    /// refid: 70
+    /// refid: 72
     pub fn covered(self, image_width: u32, image_height: u32) -> Rect {
         let edge = |start: f64, size: u32| {
             let from = (start - 0.5).ceil();
@@ -145,7 +145,7 @@ fn gamma() -> &'static Gamma {
     })
 }
 
-/// refid: 71
+/// refid: 73
 pub fn blend_linear(under: u32, over: u32, coverage: u32) -> u32 {
     if coverage == 0 {
         return under;
@@ -165,7 +165,7 @@ pub fn blend_linear(under: u32, over: u32, coverage: u32) -> u32 {
     result
 }
 
-/// refid: 72
+/// refid: 74
 pub struct Tone {
     direct: [u8; 256],
     from_linear: [u8; LINEAR_STEPS],
@@ -202,7 +202,7 @@ impl Backdrop {
         }
     }
 
-    /// refid: 73
+    /// refid: 75
     fn margin(self) -> u32 {
         match self.0 {
             Background::Black | Background::Checkerboard => 0,
@@ -227,10 +227,10 @@ fn cores() -> usize {
     *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |count| count.get()))
 }
 
-/// refid: 74
+/// refid: 76
 const WORK_PER_THREAD: usize = 1 << 16;
 
-/// refid: 75
+/// refid: 77
 fn split(range: Range<usize>, work: usize, job: impl Fn(Range<usize>) + Sync) {
     let threads = (work / WORK_PER_THREAD).clamp(1, cores()).min(range.len().max(1));
     if threads == 1 {
@@ -253,7 +253,7 @@ fn split(range: Range<usize>, work: usize, job: impl Fn(Range<usize>) + Sync) {
     });
 }
 
-/// refid: 76
+/// refid: 78
 struct Shared {
     pixels: *mut u32,
     len: usize,
@@ -315,7 +315,7 @@ pub fn draw(target: &mut Target, clip: Rect, scene: Option<&Scene>, background: 
     }
 }
 
-/// refid: 77
+/// refid: 79
 fn spans(view: View, area: Rect, shown_w: u32, shown_h: u32) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
     let span = |from: i32, to: i32, origin: f64, size: u32| -> Vec<(f64, f64)> {
         (from..to)
@@ -336,7 +336,7 @@ fn flipped(spans: Vec<(f64, f64)>, flip: bool, size: u32) -> Vec<(f64, f64)> {
     spans.into_iter().map(|(start, end)| (f64::from(size) - end, f64::from(size) - start)).collect()
 }
 
-/// refid: 78
+/// refid: 80
 #[inline]
 fn window_index(area: Rect, width: usize, transpose: bool, along: usize, across: usize) -> (usize, i32, i32) {
     let (x, y) = if transpose {
@@ -347,7 +347,7 @@ fn window_index(area: Rect, width: usize, transpose: bool, along: usize, across:
     (y as usize * width + x as usize, x, y)
 }
 
-/// refid: 79
+/// refid: 81
 fn draw_nearest(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backdrop) {
     let frame = scene.frame;
     let (shown_w, shown_h) = scene.orient.shown_size(frame.width, frame.height);
@@ -390,7 +390,7 @@ fn draw_nearest(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backdr
     });
 }
 
-/// refid: 80
+/// refid: 82
 #[derive(Clone, Copy)]
 struct Cell {
     first: usize,
@@ -419,7 +419,7 @@ fn cells(spans: &[(f64, f64)], size: u32) -> Vec<Cell> {
         .collect()
 }
 
-/// refid: 81
+/// refid: 83
 fn draw_averaged(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backdrop) {
     let frame = scene.frame;
     let (shown_w, shown_h) = scene.orient.shown_size(frame.width, frame.height);

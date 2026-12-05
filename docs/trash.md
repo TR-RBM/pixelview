@@ -1,4 +1,4 @@
-## refid: 153
+## refid: 155
 
 ```text
 /// The trash is only used when Thunar is installed, so that the user has a program that lists the
@@ -6,13 +6,13 @@
 /// the same way Thunar does.
 ```
 
-## refid: 154
+## refid: 156
 
 ```text
 // The C locale keeps the reason in English, like every other text of the window.
 ```
 
-## refid: 155
+## refid: 157
 
 ```text
 /// gio writes "gio: URI: reason" or "gio: URI: Error trashing file PATH: reason". The path is

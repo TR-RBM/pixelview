@@ -73,7 +73,7 @@ pub fn kind(file: &[u8]) -> Result<Kind, String> {
     Ok(Kind { animated, lossy })
 }
 
-/// refid: 137
+/// refid: 139
 fn canvas(list: &[Chunk]) -> Option<(u32, u32, bool)> {
     let image = list.iter().find(|chunk| matches!(&chunk.id, b"VP8 " | b"VP8L"))?;
     let data = &image.payload;
@@ -117,7 +117,7 @@ fn add_header(list: &mut Vec<Chunk>) -> Result<(), String> {
     Ok(())
 }
 
-/// refid: 138
+/// refid: 140
 fn extended(mut list: Vec<Chunk>) -> Result<Vec<u8>, String> {
     add_header(&mut list)?;
     let mut flags = *list[0].payload.first().ok_or(DAMAGED)?;

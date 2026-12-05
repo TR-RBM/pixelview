@@ -8,7 +8,7 @@ use crate::render::{Rect, Target, blend_linear};
 static REGULAR: &[u8] = include_bytes!("../assets/fonts/mononoki-Regular.ttf");
 static BOLD: &[u8] = include_bytes!("../assets/fonts/mononoki-Bold.ttf");
 
-/// refid: 143
+/// refid: 145
 const ADVANCE_UNITS: f32 = 575.0;
 const UNITS_PER_EM: f32 = 1024.0;
 
@@ -25,7 +25,7 @@ fn fonts() -> &'static Fonts {
     })
 }
 
-/// refid: 144
+/// refid: 146
 pub fn warm() {
     std::thread::spawn(|| {
         fonts();
@@ -40,7 +40,7 @@ struct Glyph {
     coverage: Vec<u8>,
 }
 
-/// refid: 145
+/// refid: 147
 #[derive(Default)]
 pub struct Text {
     glyphs: HashMap<(char, u32, bool), Glyph>,
@@ -105,7 +105,7 @@ impl Text {
     }
 }
 
-/// refid: 146
+/// refid: 148
 pub fn keep_end(text: &str, columns: usize) -> String {
     let count = text.chars().count();
     if count <= columns {

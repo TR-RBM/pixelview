@@ -104,12 +104,12 @@ impl Hit {
     }
 }
 
-/// refid: 156
+/// refid: 158
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Picker {
     pub values: [u64; 4],
     pub focus: Option<usize>,
-    /// refid: 157
+    /// refid: 159
     pub fresh: bool,
 }
 
@@ -180,7 +180,7 @@ fn interval_ratio() -> f64 {
     INTERVAL_SLIDER_MAX_MS as f64 / INTERVAL_SLIDER_MIN_MS as f64
 }
 
-/// refid: 158
+/// refid: 160
 pub fn interval_to_position(interval_ms: u64) -> f64 {
     let clamped = interval_ms.clamp(INTERVAL_SLIDER_MIN_MS, INTERVAL_SLIDER_MAX_MS);
     (clamped as f64 / INTERVAL_SLIDER_MIN_MS as f64).ln() / interval_ratio().ln()
@@ -413,7 +413,7 @@ impl Layout {
         Layout { panel, scale, widgets: b.widgets, labels: b.labels }
     }
 
-    /// refid: 159
+    /// refid: 161
     pub fn hover_area(&self) -> Rect {
         Rect { x0: self.panel.x0 - EDGE_GRIP * self.scale, y0: 0, x1: self.panel.x1 + MARGIN * self.scale, y1: self.panel.y1 }
     }
@@ -604,7 +604,7 @@ pub fn blit(target: &mut Target, clip: Rect, x: i32, y: i32, pixels: &IconPixels
     }
 }
 
-/// refid: 160
+/// refid: 162
 fn disc(target: &mut Target, clip: Rect, centre_x: i32, centre_y: i32, radius: i32, colour: u32) {
     let clip = clip.intersect(target.bounds());
     let area = Rect { x0: centre_x - radius, y0: centre_y - radius, x1: centre_x + radius, y1: centre_y + radius }.intersect(clip);
@@ -627,7 +627,7 @@ fn disc(target: &mut Target, clip: Rect, centre_x: i32, centre_y: i32, radius: i
     }
 }
 
-/// refid: 161
+/// refid: 163
 fn text_box(target: &mut Target, clip: Rect, text: &mut Text, centre_x: i32, centre_y: i32, lines: &[(&str, bool, u32)], scale: i32) -> Rect {
     let advance = NORMAL * scale;
     let line_height = 18 * scale;
@@ -648,7 +648,7 @@ fn columns_for(window_width: u32, scale: i32) -> usize {
     ((window_width as i32 - 64 * scale) / (NORMAL * scale)).max(8) as usize
 }
 
-/// refid: 162
+/// refid: 164
 pub fn draw_message(target: &mut Target, clip: Rect, text: &mut Text, name: &str, reason: &str, scale: i32) -> Rect {
     let columns = columns_for(target.width as u32, scale);
     let name = text::keep_end(name, columns);
@@ -734,7 +734,7 @@ pub fn tooltip_rect(tip: &str, pointer_x: i32, pointer_y: i32, window_width: i32
     Rect::new(x, pointer_y + 20 * scale, width, height)
 }
 
-/// refid: 163
+/// refid: 165
 pub struct Dialog {
     pub path: String,
     pub width: u32,
@@ -760,7 +760,7 @@ const DIALOG_PAD: i32 = 16;
 const DIALOG_NAMES: i32 = 12;
 const DIALOG_LINE: i32 = 20;
 
-/// refid: 164
+/// refid: 166
 pub fn wrap_path(path: &str, columns: usize) -> Vec<String> {
     let mut rest: Vec<char> = path.chars().collect();
     let mut lines = Vec::new();
