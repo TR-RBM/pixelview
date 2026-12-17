@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 
 import drive
+from PIL import Image
+
 from input_test import IMAGES, Session, report, same
 
 VIDEOS = Path(__file__).resolve().parent / "videos"
@@ -494,6 +496,187 @@ def delete_part(session):
         shutil.rmtree(work)
 
 
+def seek_burst_part(session):
+    """Three Shift+Right in one burst while paused reach the end; Space then plays from the start."""
+    viewer = session.start([str(folder_with_video(session, "burst") / "b-video.mp4")])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(1.0)
+    viewer.key("key Space (pause at 1 s)", "space")
+    time.sleep(0.3)
+    effect(session, "keys Shift+Right x3 in one burst (paused, past the end)", lambda t: t >= 9.9,
+           "key", "shift+Right", "shift+Right", "shift+Right")
+    effect(session, "key Space (after the burst, from the start)", lambda t: t < 1.0, "key", "space")
+    session.expect(not frozen(viewer, 0.5), "Space after a burst of seeks to the end did not play")
+
+
+def short_video(session, seconds):
+    video = session.work / "short-{}.mp4".format(seconds)
+    if not video.exists():
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(VIDEO), "-t", str(seconds), "-c", "copy", str(video)],
+                       check=True, timeout=60)
+    return video
+
+
+def failing_trash(session):
+    """A folder for PATH with a Thunar and a gio that fails after 2 s, so that a Delete waits and then fails."""
+    tools = session.work / "failing-trash"
+    if not tools.exists():
+        tools.mkdir()
+        (tools / "thunar").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (tools / "gio").write_text("#!/bin/sh\nsleep 2\necho 'gio: file:///test: Trashing failed for the test' >&2\nexit 1\n", encoding="utf-8")
+        for tool in ("thunar", "gio"):
+            (tools / tool).chmod(0o755)
+    return {"PATH": "{}:{}".format(tools, os.environ.get("PATH", ""))}
+
+
+def trash_failure_part(session):
+    """While a 2160p video is moved to the trash its last frame stays as it was; if the trash fails, the video comes back paused where it was."""
+    folder = session.work / "trash-failure"
+    folder.mkdir()
+    shutil.copy(VIDEOS / "h264-2160p30.mp4", folder / "video.mp4")
+    viewer = session.start([str(folder / "video.mp4")], viewer_environment=failing_trash(session))
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(1.5)
+    viewer.key("key Space (pause)", "space")
+    time.sleep(0.5)
+    paused_at = last_time(viewer)
+    before = session.shot("trash-failure-before")
+    viewer.key("key Delete (trash that fails after 2 s)", "Delete")
+    # Opening and closing the shortcut page redraws the middle of the window from the still.
+    viewer.key("key H (shortcuts, during the trash)", "h")
+    viewer.key("key H (close shortcuts, during the trash)", "h")
+    still = session.shot("trash-failure-still")
+    picture = (0, 0, 1920, 1000)
+    session.expect(same(before, still, picture), "the still shown during the trash differs from the paused frame")
+    time.sleep(3.0)
+    session.expect((folder / "video.mp4").exists(), "the video left its folder although the trash failed")
+    back = session.shot("trash-failure-back")
+    session.expect(same(before, back, picture), "after the failed trash the window differs from the paused frame")
+    shown = last_time(viewer)
+    session.expect(shown is not None and paused_at is not None and abs(shown - paused_at) < 0.02,
+                   "after the failed trash the video shows time {}, it was paused at {}".format(shown, paused_at))
+    session.expect(frozen(viewer, 1.0), "after the failed trash the video plays, it was paused")
+    viewer.key("key Space (play after the failed trash)", "space")
+    session.expect(not frozen(viewer, 0.5), "Space after the failed trash did not play")
+    viewer.close()
+
+
+def rotated_video(session):
+    """2 s of a blue picture with a red block at its top left, stored 640x360 with a display rotation of 90 degrees."""
+    video = session.work / "rotated.mp4"
+    if not video.exists():
+        plain = session.work / "rotated-plain.mp4"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:size=640x360:rate=30",
+                        "-t", "2", "-vf", "drawbox=x=0:y=0:w=160:h=90:color=red:t=fill", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(plain)],
+                       check=True, timeout=60)
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-display_rotation", "90", "-i", str(plain), "-c", "copy", str(video)],
+                       check=True, timeout=60)
+    return video
+
+
+def red(pixel):
+    return pixel[0] > 180 and pixel[1] < 80 and pixel[2] < 80
+
+
+def red_corner(shot, box):
+    """Which corner of `box` (x0, y0, x1, y1) is red: tl, tr, bl or br, or None."""
+    x0, y0, x1, y1 = box
+    inset = 20
+    corners = {"tl": (x0 + inset, y0 + inset), "tr": (x1 - inset, y0 + inset), "bl": (x0 + inset, y1 - inset), "br": (x1 - inset, y1 - inset)}
+    found = [name for name, point in corners.items() if red(shot.getpixel(point)[:3])]
+    return found[0] if len(found) == 1 else None
+
+
+def rotation_part(session):
+    """A video with a display rotation shows turned as ffmpeg shows it; R and Shift+R turn it further."""
+    video = rotated_video(session)
+    reference = session.work / "rotated-reference.png"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(video), "-frames:v", "1", str(reference)], check=True, timeout=60)
+    with Image.open(reference) as image:
+        size = image.size
+        wanted = red_corner(image.convert("RGB"), (0, 0, size[0] - 1, size[1] - 1))
+    note(session, "ffmpeg shows the rotated video {}x{} with the red block at {}".format(size[0], size[1], wanted))
+    viewer = session.start([str(video)])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.5)
+    shot = session.shot("video-rotated").convert("RGB")
+    width = round(1080 * size[0] / size[1])
+    box = ((1920 - width) // 2, 0, (1920 + width) // 2 - 1, 1079)
+    session.expect(shot.getpixel((100, 540))[:3] == (0, 0, 0), "the rotated video fills the window side, pixel {}".format(shot.getpixel((100, 540))))
+    session.expect(red_corner(shot, box) == wanted, "the red block shows at {}, ffmpeg shows it at {}".format(red_corner(shot, box), wanted))
+    viewer.key("key R (rotated video)", "r")
+    time.sleep(0.3)
+    turned = session.shot("video-rotated-r").convert("RGB")
+    session.expect(turned.getpixel((100, 540))[:3] != (0, 0, 0), "after R the video does not fill the window width")
+    viewer.key("key Shift+R (rotated video)", "shift+r")
+    time.sleep(0.3)
+    back = session.shot("video-rotated-back").convert("RGB")
+    session.expect(red_corner(back, box) == wanted, "after R and Shift+R the red block shows at {}".format(red_corner(back, box)))
+    viewer.close()
+
+
+def slideshow_video_part(session):
+    """A video opened in a paused slideshow stays paused; Play on an ended video in a running slideshow plays it."""
+    folder = folder_with_video(session, "slideshow-pause", long_video(session))
+    config = 'sort_by = "name"\n[window]\nfullscreen = true\n[slideshow]\ninterval_ms = 60000\nrepeat = false\n'
+    viewer = session.start([str(folder / "a-image.png")], config)
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.3)
+    viewer.key("key F5 (slideshow)", "F5")
+    viewer.key("key Space (pause the slideshow)", "space")
+    seen = len(viewer.events)
+    viewer.key("key Right (to the video, slideshow paused)", "Right")
+    session.expect(viewer.wait_event("image", start=seen, timeout=10.0) is not None, "the video was not shown")
+    time.sleep(0.5)
+    session.expect(frozen(viewer, 1.0), "the video plays although the slideshow is paused")
+    viewer.open_panel()
+    time.sleep(0.3)
+    session.shot("slideshow-paused-video")
+    viewer.move("pointer to Play", *viewer.play_button())
+    effect(session, "button Play (paused slideshow)", lambda t: t > 0.01, "click", "1")
+    session.expect(not frozen(viewer, 0.5), "the button Play did not play the video")
+    viewer.close()
+
+    folder = session.work / "slideshow-ended"
+    folder.mkdir()
+    shutil.copy(short_video(session, 2), folder / "a-video.mp4")
+    shutil.copy(IMAGES / "photo-240x320.jpg", folder / "b-image.jpg")
+    viewer = session.start([str(folder / "a-video.mp4")], config)
+    viewer.wait_event("image", timeout=20.0)
+    viewer.key("key F5 (slideshow on the video)", "F5")
+    session.expect(wait_frame(viewer, 0, lambda t: t >= 1.9, timeout=6.0) is not None, "the video did not play to its end")
+    time.sleep(0.5)
+    viewer.open_panel()
+    time.sleep(0.3)
+    viewer.move("pointer to Play", *viewer.play_button())
+    effect(session, "button Play (ended video, running slideshow)", lambda t: t < 1.0, "click", "1")
+    session.expect(not frozen(viewer, 0.5), "the button Play on the ended video did not play it")
+    viewer.close()
+
+
+def repeat_part(session):
+    """A slideshow of a single video with Repeat on plays the video again."""
+    folder = session.work / "repeat"
+    folder.mkdir()
+    shutil.copy(short_video(session, 2), folder / "only.mp4")
+    config = 'sort_by = "name"\n[window]\nfullscreen = true\n[slideshow]\ninterval_ms = 500\nrepeat = true\n'
+    viewer = session.start([str(folder / "only.mp4")], config)
+    viewer.wait_event("image", timeout=20.0)
+    viewer.key("key F5 (slideshow of one video)", "F5")
+    end = wait_frame(viewer, 0, lambda t: t >= 1.9, timeout=6.0)
+    session.expect(end is not None, "the video did not play to its end")
+    if end:
+        again = None
+        deadline = time.monotonic() + 4.0
+        while again is None and time.monotonic() < deadline:
+            again = next((frame for frame in video_frames(viewer) if frame[0] > end[0] and frame[1] < 0.5), None)
+            time.sleep(0.01)
+        session.expect(again is not None, "the single video did not play again with Repeat on")
+        if again:
+            note(session, "repeat: the video started again {:.0f} ms after its last frame".format((again[0] - end[0]) / 1e6))
+    viewer.close()
+
+
 def cpu_ms(pid):
     fields = Path("/proc/{}/stat".format(pid)).read_text().rsplit(")", 1)[1].split()
     return (int(fields[11]) + int(fields[12])) * 1000 / os.sysconf("SC_CLK_TCK")
@@ -546,6 +729,11 @@ def main():
         "window": (window_part,),
         "errors": (errors_part,),
         "delete": (delete_part,),
+        "burst": (seek_burst_part,),
+        "trash-failure": (trash_failure_part,),
+        "rotation": (rotation_part,),
+        "slideshow-video": (slideshow_video_part,),
+        "repeat": (repeat_part,),
         "measure": (measure_part,),
     }
     with tempfile.TemporaryDirectory() as work:
