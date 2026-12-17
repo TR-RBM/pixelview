@@ -572,7 +572,7 @@ fn missing_file_gives_an_error() {
     let error = Video::start(Path::new("/nonexistent/video.mp4"), options(1920, 1080)).err().unwrap();
     println!("missing file: {error}");
     assert!(matches!(error, Error::NotAFile(_)));
-    let empty = std::env::temp_dir().join(format!("pixelview-video-empty-{}.mp4", std::process::id()));
+    let empty = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/video-empty-{}.mp4", std::process::id()));
     std::fs::write(&empty, b"").unwrap();
     let mut video = Video::start(&empty, options(1920, 1080)).unwrap();
     let error = loop {

@@ -6,7 +6,8 @@ use std::sync::mpsc;
 use super::*;
 
 fn fake_helper(name: &str, script: &str) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("pixelview-video-fakes-{}", std::process::id()));
+    // refid: 288
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/video-fakes").join(std::process::id().to_string());
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -306,7 +307,7 @@ fn viewer_for_a_test() {
 #[test]
 #[ignore = "needs tests/make_videos.sh and the helper"]
 fn playlists_and_directories_are_refused() {
-    let list = std::env::temp_dir().join(format!("pixelview-video-list-{}.m3u", std::process::id()));
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/video-list-{}.m3u", std::process::id()));
     std::fs::write(&list, format!("#EXTM3U\n{}\n", video("h264-1080p30.mp4").display())).unwrap();
     for path in [video(""), list.clone()] {
         let (frames, error) = match Video::start(&path, options(1920, 1080)) {

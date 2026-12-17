@@ -141,3 +141,10 @@
 /// commands still come. A crash in the shutdown would show as a signal or a hang.
 ```
 
+## refid: 288
+
+```text
+// One folder per test process under target/, so that two runs never rewrite a script the other
+    // one runs, and cargo clean removes them.
+```
+
