@@ -22,6 +22,7 @@ mod timing;
 mod tone;
 mod trash;
 mod ui;
+mod video;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};

@@ -1,4 +1,5 @@
 /target
 /.worktrees
 /tests/images/large/
+/tests/videos/
 __pycache__/
