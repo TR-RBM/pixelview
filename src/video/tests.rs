@@ -98,13 +98,18 @@ fn options(width: u32, height: u32) -> Options {
 
 /// refid: 197
 fn thumbnail(pixels: &[u32], stride: usize) -> Vec<u8> {
+    reduce(pixels, stride, BLOCK)
+}
+
+fn reduce(pixels: &[u32], stride: usize, block: usize) -> Vec<u8> {
+    let count = (block * block) as u32;
     let mut thumb = vec![0u8; THUMB_BYTES];
     for y in 0..THUMB_HEIGHT {
         for x in 0..THUMB_WIDTH {
             let mut sums = [0u32; 3];
-            for row in 0..BLOCK {
-                let start = (y * BLOCK + row) * stride + x * BLOCK;
-                for &pixel in &pixels[start..start + BLOCK] {
+            for row in 0..block {
+                let start = (y * block + row) * stride + x * block;
+                for &pixel in &pixels[start..start + block] {
                     sums[0] += (pixel >> 16) & 0xff;
                     sums[1] += (pixel >> 8) & 0xff;
                     sums[2] += pixel & 0xff;
@@ -112,7 +117,7 @@ fn thumbnail(pixels: &[u32], stride: usize) -> Vec<u8> {
             }
             let at = (y * THUMB_WIDTH + x) * 3;
             for channel in 0..3 {
-                thumb[at + channel] = ((sums[channel] + 8) / 16) as u8;
+                thumb[at + channel] = ((sums[channel] + count / 2) / count) as u8;
             }
         }
     }
@@ -480,6 +485,24 @@ fn pause_seek_and_step() {
     );
     assert!((relative - (shown + 60)).abs() <= 1);
     assert!((position - (shown + 60) as f64 / FPS).abs() <= 1.0 / FPS + 1e-6);
+
+    video.set_size(960, 540).unwrap();
+    let resized = loop {
+        match video.next_event(Duration::from_secs(2)).unwrap() {
+            Some(Event::Frame(frame)) => break frame,
+            Some(_) => {}
+            None => panic!("no frame after a size change"),
+        }
+    };
+    let size = (resized.width, resized.height, resized.stride);
+    let small = identify(&reduce(video.pixels(&resized), resized.stride, 2));
+    video.release(resized).unwrap();
+    video.set_size(1920, 1080).unwrap();
+    let (frames, _) = collect(&mut video, Duration::from_millis(500), |_| false);
+    let large = frames.iter().map(|thumb| identify(thumb)).collect::<Vec<i64>>();
+    println!("size 960x540 while paused: frame {}x{}, stride {} pixels, frame {small}; back at 1920x1080: frames {large:?}", size.0, size.1, size.2);
+    assert_eq!((size.0, size.1, small), (960, 540, relative));
+    assert_eq!(large, vec![relative]);
 
     video.set_volume(50.0).unwrap();
     video.set_mute(true).unwrap();
