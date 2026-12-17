@@ -53,3 +53,21 @@
 /// Breaks a path into lines of at most `columns` characters, after a slash where one is in reach.
 ```
 
+## refid: 322
+
+```text
+/// "1:05" below an hour, "1:02:05" from an hour on or when `long`.
+```
+
+## refid: 323
+
+```text
+/// The time of the playback row: position and length, or the position alone when the length is unknown.
+```
+
+## refid: 324
+
+```text
+/// What the section Video shows; present only while a video is shown.
+```
+

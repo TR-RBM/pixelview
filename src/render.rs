@@ -169,6 +169,7 @@ pub fn blend_linear(under: u32, over: u32, coverage: u32) -> u32 {
 pub struct Tone {
     direct: [u8; 256],
     from_linear: [u8; LINEAR_STEPS],
+    unchanged: bool,
 }
 
 impl Tone {
@@ -178,7 +179,8 @@ impl Tone {
         for (entry, encoded) in from_linear.iter_mut().zip(gamma().from_linear.iter()) {
             *entry = direct[usize::from(*encoded)];
         }
-        Tone { direct, from_linear }
+        let unchanged = direct.iter().enumerate().all(|(index, value)| usize::from(*value) == index);
+        Tone { direct, from_linear, unchanged }
     }
 }
 
@@ -230,6 +232,9 @@ fn cores() -> usize {
 /// refid: 76
 const WORK_PER_THREAD: usize = 1 << 16;
 
+/// refid: 317
+const COPY_WORK: usize = 8;
+
 /// refid: 77
 fn split(range: Range<usize>, work: usize, job: impl Fn(Range<usize>) + Sync) {
     let threads = (work / WORK_PER_THREAD).clamp(1, cores()).min(range.len().max(1));
@@ -267,6 +272,13 @@ impl Shared {
         assert!(index < self.len);
         unsafe { self.pixels.add(index).write(value) }
     }
+
+    /// refid: 318
+    #[allow(clippy::mut_from_ref)]
+    fn run(&self, index: usize, length: usize) -> &mut [u32] {
+        assert!(index + length <= self.len);
+        unsafe { std::slice::from_raw_parts_mut(self.pixels.add(index), length) }
+    }
 }
 
 pub fn fill(target: &mut Target, rect: Rect, colour: u32) {
@@ -280,8 +292,32 @@ pub fn fill(target: &mut Target, rect: Rect, colour: u32) {
     }
 }
 
+/// refid: 319
+#[derive(Clone, Copy)]
+pub enum Pixels<'a> {
+    Bytes { data: &'a [u8], channels: u8 },
+    Words { data: &'a [u32], stride: usize },
+}
+
+#[derive(Clone, Copy)]
+pub struct Picture<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Pixels<'a>,
+}
+
+impl<'a> Picture<'a> {
+    pub fn of(frame: &'a Frame) -> Picture<'a> {
+        Picture { width: frame.width, height: frame.height, pixels: Pixels::Bytes { data: &frame.data, channels: frame.channels } }
+    }
+
+    fn alpha(&self) -> bool {
+        matches!(self.pixels, Pixels::Bytes { channels: 4, .. })
+    }
+}
+
 pub struct Scene<'a> {
-    pub frame: &'a Frame,
+    pub picture: Picture<'a>,
     pub orient: Orient,
     pub view: View,
     pub tone: &'a Tone,
@@ -297,7 +333,7 @@ pub fn draw(target: &mut Target, clip: Rect, scene: Option<&Scene>, background: 
         fill(target, clip, backdrop.margin());
         return;
     };
-    let (shown_w, shown_h) = scene.orient.shown_size(scene.frame.width, scene.frame.height);
+    let (shown_w, shown_h) = scene.orient.shown_size(scene.picture.width, scene.picture.height);
     let image = scene.view.covered(shown_w, shown_h).intersect(clip);
     if image.is_empty() {
         fill(target, clip, backdrop.margin());
@@ -349,7 +385,7 @@ fn window_index(area: Rect, width: usize, transpose: bool, along: usize, across:
 
 /// refid: 81
 fn draw_nearest(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backdrop) {
-    let frame = scene.frame;
+    let frame = scene.picture;
     let (shown_w, shown_h) = scene.orient.shown_size(frame.width, frame.height);
     let (columns, rows) = spans(scene.view, area, shown_w, shown_h);
     let columns = flipped(columns, scene.orient.flip_x, shown_w);
@@ -362,16 +398,52 @@ fn draw_nearest(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backdr
     } else {
         (centre(&columns, frame.width), centre(&rows, frame.height))
     };
-    let channels = usize::from(frame.channels);
-    let stride = frame.width as usize * channels;
     let lut = &scene.tone.direct;
     let width = target.width;
     let transpose = scene.orient.transpose;
     let shared = Shared { pixels: target.pixels.as_mut_ptr(), len: target.pixels.len() };
     let work = stored_x.len() * stored_y.len();
+    let (data, channels) = match frame.pixels {
+        Pixels::Bytes { data, channels } => (data, usize::from(channels)),
+        Pixels::Words { data, stride } => {
+            // refid: 320
+            let in_order = !transpose && stored_x.windows(2).all(|pair| pair[1] == pair[0] + 1);
+            let unchanged = scene.tone.unchanged;
+            let work = if in_order { work / COPY_WORK } else { work };
+            split(0..stored_y.len(), work, |part| {
+                for across in part {
+                    let row = &data[stored_y[across] * stride..][..frame.width as usize];
+                    if in_order {
+                        let source = &row[stored_x[0]..][..stored_x.len()];
+                        let (index, _, _) = window_index(area, width, transpose, 0, across);
+                        let target = shared.run(index, source.len());
+                        if unchanged {
+                            for (pixel, value) in target.iter_mut().zip(source) {
+                                *pixel = value & 0x00FF_FFFF;
+                            }
+                        } else {
+                            for (pixel, value) in target.iter_mut().zip(source) {
+                                let value = *value as usize;
+                                *pixel = pack(u32::from(lut[(value >> 16) & 255]), u32::from(lut[(value >> 8) & 255]), u32::from(lut[value & 255]));
+                            }
+                        }
+                        continue;
+                    }
+                    for (along, source_x) in stored_x.iter().enumerate() {
+                        let pixel = row[*source_x] as usize;
+                        let (index, _, _) = window_index(area, width, transpose, along, across);
+                        let (red, green, blue) = (lut[(pixel >> 16) & 255], lut[(pixel >> 8) & 255], lut[pixel & 255]);
+                        shared.put(index, pack(u32::from(red), u32::from(green), u32::from(blue)));
+                    }
+                }
+            });
+            return;
+        }
+    };
+    let stride = frame.width as usize * channels;
     split(0..stored_y.len(), work, |part| {
         for across in part {
-            let row = &frame.data[stored_y[across] * stride..][..stride];
+            let row = &data[stored_y[across] * stride..][..stride];
             for (along, source_x) in stored_x.iter().enumerate() {
                 let pixel = &row[source_x * channels..][..channels];
                 let (index, x, y) = window_index(area, width, transpose, along, across);
@@ -421,7 +493,7 @@ fn cells(spans: &[(f64, f64)], size: u32) -> Vec<Cell> {
 
 /// refid: 83
 fn draw_averaged(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backdrop) {
-    let frame = scene.frame;
+    let frame = scene.picture;
     let (shown_w, shown_h) = scene.orient.shown_size(frame.width, frame.height);
     let (columns, rows) = spans(scene.view, area, shown_w, shown_h);
     let columns = flipped(columns, scene.orient.flip_x, shown_w);
@@ -431,8 +503,8 @@ fn draw_averaged(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backd
     } else {
         (cells(&columns, frame.width), cells(&rows, frame.height))
     };
-    let channels = usize::from(frame.channels);
-    let stride = frame.width as usize * channels;
+    let alpha = frame.alpha();
+    let row_length = frame.width as usize;
     let gamma = gamma();
     let to_linear = &gamma.to_linear;
     let encode = &scene.tone.from_linear;
@@ -455,58 +527,88 @@ fn draw_averaged(target: &mut Target, area: Rect, scene: &Scene, backdrop: Backd
                 } else {
                     1.0
                 };
-                let row = &frame.data[source_y * stride..][..stride];
-                if channels == 4 {
-                    for (sum, cell) in sums.iter_mut().zip(&along_cells) {
-                        let mut part = [0f32; 4];
-                        let mut add = |source_x: usize, weight: f32| {
-                            let pixel = &row[source_x * 4..][..4];
-                            let alpha = weight * f32::from(pixel[3]);
-                            part[0] += alpha * to_linear[usize::from(pixel[0])];
-                            part[1] += alpha * to_linear[usize::from(pixel[1])];
-                            part[2] += alpha * to_linear[usize::from(pixel[2])];
-                            part[3] += alpha;
-                        };
-                        add(cell.first, cell.first_weight);
-                        if cell.last > cell.first {
-                            for source_x in cell.first + 1..cell.last {
-                                add(source_x, 1.0);
+                match frame.pixels {
+                    Pixels::Bytes { data, channels: 4 } => {
+                        let row = &data[source_y * row_length * 4..][..row_length * 4];
+                        for (sum, cell) in sums.iter_mut().zip(&along_cells) {
+                            let mut part = [0f32; 4];
+                            let mut add = |source_x: usize, weight: f32| {
+                                let pixel = &row[source_x * 4..][..4];
+                                let alpha = weight * f32::from(pixel[3]);
+                                part[0] += alpha * to_linear[usize::from(pixel[0])];
+                                part[1] += alpha * to_linear[usize::from(pixel[1])];
+                                part[2] += alpha * to_linear[usize::from(pixel[2])];
+                                part[3] += alpha;
+                            };
+                            add(cell.first, cell.first_weight);
+                            if cell.last > cell.first {
+                                for source_x in cell.first + 1..cell.last {
+                                    add(source_x, 1.0);
+                                }
+                                add(cell.last, cell.last_weight);
                             }
-                            add(cell.last, cell.last_weight);
-                        }
-                        for (total, value) in sum.iter_mut().zip(part) {
-                            *total += row_weight * value;
+                            for (total, value) in sum.iter_mut().zip(part) {
+                                *total += row_weight * value;
+                            }
                         }
                     }
-                } else {
-                    for (sum, cell) in sums.iter_mut().zip(&along_cells) {
-                        let first = &row[cell.first * 3..][..3];
-                        let mut part = [
-                            cell.first_weight * to_linear[usize::from(first[0])],
-                            cell.first_weight * to_linear[usize::from(first[1])],
-                            cell.first_weight * to_linear[usize::from(first[2])],
-                        ];
-                        if cell.last > cell.first {
-                            for pixel in row[(cell.first + 1) * 3..cell.last * 3].chunks_exact(3) {
-                                part[0] += to_linear[usize::from(pixel[0])];
-                                part[1] += to_linear[usize::from(pixel[1])];
-                                part[2] += to_linear[usize::from(pixel[2])];
+                    Pixels::Bytes { data, .. } => {
+                        let row = &data[source_y * row_length * 3..][..row_length * 3];
+                        for (sum, cell) in sums.iter_mut().zip(&along_cells) {
+                            let first = &row[cell.first * 3..][..3];
+                            let mut part = [
+                                cell.first_weight * to_linear[usize::from(first[0])],
+                                cell.first_weight * to_linear[usize::from(first[1])],
+                                cell.first_weight * to_linear[usize::from(first[2])],
+                            ];
+                            if cell.last > cell.first {
+                                for pixel in row[(cell.first + 1) * 3..cell.last * 3].chunks_exact(3) {
+                                    part[0] += to_linear[usize::from(pixel[0])];
+                                    part[1] += to_linear[usize::from(pixel[1])];
+                                    part[2] += to_linear[usize::from(pixel[2])];
+                                }
+                                let last = &row[cell.last * 3..][..3];
+                                part[0] += cell.last_weight * to_linear[usize::from(last[0])];
+                                part[1] += cell.last_weight * to_linear[usize::from(last[1])];
+                                part[2] += cell.last_weight * to_linear[usize::from(last[2])];
                             }
-                            let last = &row[cell.last * 3..][..3];
-                            part[0] += cell.last_weight * to_linear[usize::from(last[0])];
-                            part[1] += cell.last_weight * to_linear[usize::from(last[1])];
-                            part[2] += cell.last_weight * to_linear[usize::from(last[2])];
+                            sum[0] += row_weight * part[0];
+                            sum[1] += row_weight * part[1];
+                            sum[2] += row_weight * part[2];
                         }
-                        sum[0] += row_weight * part[0];
-                        sum[1] += row_weight * part[1];
-                        sum[2] += row_weight * part[2];
+                    }
+                    Pixels::Words { data, stride } => {
+                        let row = &data[source_y * stride..][..row_length];
+                        let linear = |pixel: u32, shift: u32| to_linear[((pixel >> shift) & 255) as usize];
+                        for (sum, cell) in sums.iter_mut().zip(&along_cells) {
+                            let first = row[cell.first];
+                            let mut part = [
+                                cell.first_weight * linear(first, 16),
+                                cell.first_weight * linear(first, 8),
+                                cell.first_weight * linear(first, 0),
+                            ];
+                            if cell.last > cell.first {
+                                for &pixel in &row[cell.first + 1..cell.last] {
+                                    part[0] += linear(pixel, 16);
+                                    part[1] += linear(pixel, 8);
+                                    part[2] += linear(pixel, 0);
+                                }
+                                let last = row[cell.last];
+                                part[0] += cell.last_weight * linear(last, 16);
+                                part[1] += cell.last_weight * linear(last, 8);
+                                part[2] += cell.last_weight * linear(last, 0);
+                            }
+                            sum[0] += row_weight * part[0];
+                            sum[1] += row_weight * part[1];
+                            sum[2] += row_weight * part[2];
+                        }
                     }
                 }
             }
             for (along, (sum, cell)) in sums.iter().zip(&along_cells).enumerate() {
                 let (index, x, y) = window_index(area, width, transpose, along, across);
                 let area_weight = cell.total * band.total;
-                let value = if channels == 4 {
+                let value = if alpha {
                     let alpha_sum = sum[3];
                     if alpha_sum <= 0.0 {
                         let under = backdrop.gray_at(x, y);
@@ -536,7 +638,7 @@ mod tests {
     fn render(frame: &Frame, orient: Orient, view: View, width: usize, height: usize, background: Background) -> Vec<u32> {
         let mut pixels = vec![0x00AB_CDEF; width * height];
         let tone = Tone::new(Adjust::default());
-        let scene = Scene { frame, orient, view, tone: &tone };
+        let scene = Scene { picture: Picture::of(frame), orient, view, tone: &tone };
         let mut target = Target { pixels: &mut pixels, width, height };
         let clip = target.bounds();
         draw(&mut target, clip, Some(&scene), background);
@@ -708,7 +810,7 @@ mod tests {
         assert_eq!(pixels[2], stored_pixel(&frame, 0, 0));
         let mut pixels = vec![0x0012_3456; 16];
         let tone = Tone::new(Adjust::default());
-        let scene = Scene { frame: &frame, orient: Orient::NORMAL, view: View { scale: 1.0, x: 0.0, y: 0.0 }, tone: &tone };
+        let scene = Scene { picture: Picture::of(&frame), orient: Orient::NORMAL, view: View { scale: 1.0, x: 0.0, y: 0.0 }, tone: &tone };
         let mut target = Target { pixels: &mut pixels, width: 4, height: 4 };
         draw(&mut target, Rect::new(0, 0, 2, 1), Some(&scene), Background::Black);
         assert_eq!(pixels[0], stored_pixel(&frame, 0, 0));
@@ -726,6 +828,37 @@ mod tests {
         let before = ((60.0 - view.x) / view.scale, (90.0 - view.y) / view.scale);
         let after = ((60.0 - zoomed.x) / zoomed.scale, (90.0 - zoomed.y) / zoomed.scale);
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn video_words_draw_like_image_bytes() {
+        let frame = gradient(37, 23, 3);
+        let stride = 40;
+        let mut words = vec![0xFF00_FF00; stride * frame.height as usize];
+        for y in 0..frame.height {
+            for x in 0..frame.width {
+                words[y as usize * stride + x as usize] = stored_pixel(&frame, x, y) | 0xFF00_0000;
+            }
+        }
+        let word_picture = Picture { width: frame.width, height: frame.height, pixels: Pixels::Words { data: &words, stride } };
+        let adjusted = Tone::new(Adjust { brightness: 20, contrast: -30, invert: true });
+        let plain = Tone::new(Adjust::default());
+        assert!(plain.unchanged && !adjusted.unchanged);
+        for (exif, tone) in (1..=8).flat_map(|exif| [(exif, &adjusted), (exif, &plain)]) {
+            for scale in [3.0, 1.0, 0.7, 0.31] {
+                let orient = Orient::from_exif(exif);
+                let view = View { scale, x: 2.4, y: -1.2 };
+                let draw_with = |picture: Picture| {
+                    let mut pixels = vec![0x00AB_CDEF; 48 * 40];
+                    let scene = Scene { picture, orient, view, tone };
+                    let mut target = Target { pixels: &mut pixels, width: 48, height: 40 };
+                    let clip = target.bounds();
+                    draw(&mut target, clip, Some(&scene), Background::Gray);
+                    pixels
+                };
+                assert!(draw_with(word_picture) == draw_with(Picture::of(&frame)), "exif {exif} scale {scale}");
+            }
+        }
     }
 
     #[test]

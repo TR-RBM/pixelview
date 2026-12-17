@@ -7,7 +7,7 @@ use std::path::Path;
 const ICON_SIZE: u32 = 16;
 
 /// The files in the order of `IconId` in src/icons.rs.
-const NAMES: [&str; 31] = [
+const NAMES: [&str; 38] = [
     "options",
     "actions",
     "sort_by",
@@ -39,6 +39,13 @@ const NAMES: [&str; 31] = [
     "arrow_up",
     "arrow_down",
     "drop_down",
+    "playback",
+    "position",
+    "volume",
+    "play",
+    "pause",
+    "mute_off",
+    "mute_on",
 ];
 
 fn main() {

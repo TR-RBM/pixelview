@@ -35,6 +35,13 @@ pub enum IconId {
     ArrowUp,
     ArrowDown,
     DropDown,
+    Playback,
+    Position,
+    Volume,
+    Play,
+    Pause,
+    MuteOff,
+    MuteOn,
 }
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -49,7 +56,9 @@ mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
 
-    const TOGGLES: [(IconId, IconId); 5] = [
+    const TOGGLES: [(IconId, IconId); 7] = [
+        (IconId::MuteOff, IconId::MuteOn),
+        (IconId::Play, IconId::Pause),
         (IconId::AlwaysOnTopOff, IconId::AlwaysOnTopOn),
         (IconId::SlideshowOff, IconId::SlideshowOn),
         (IconId::ShuffleOff, IconId::ShuffleOn),
@@ -65,7 +74,7 @@ mod tests {
     const PER_ROW: usize = 5;
     const OVERVIEW_SCALE: usize = 3;
 
-    const ALL: [IconId; 31] = [
+    const ALL: [IconId; 38] = [
         IconId::Options,
         IconId::Actions,
         IconId::SortBy,
@@ -97,6 +106,13 @@ mod tests {
         IconId::ArrowUp,
         IconId::ArrowDown,
         IconId::DropDown,
+        IconId::Playback,
+        IconId::Position,
+        IconId::Volume,
+        IconId::Play,
+        IconId::Pause,
+        IconId::MuteOff,
+        IconId::MuteOn,
     ];
 
     /// refid: 58
@@ -113,7 +129,7 @@ mod tests {
 
     #[test]
     fn the_files_are_in_enum_order() {
-        assert_eq!(ALL.len(), IconId::DropDown as usize + 1);
+        assert_eq!(ALL.len(), IconId::MuteOn as usize + 1);
         assert_eq!(NAMES.len(), ALL.len());
         for (position, id) in ALL.iter().enumerate() {
             assert_eq!(*id as usize, position, "{id:?}");

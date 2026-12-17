@@ -5,8 +5,8 @@ use std::process::Command;
 
 /// refid: 155
 pub fn move_to_trash(path: &Path) -> Result<(), String> {
-    if !thunar_installed(std::env::var_os("PATH").as_deref()) {
-        return Err("Thunar is not installed".into());
+    if !available() {
+        return Err(NOT_INSTALLED.into());
     }
     // refid: 156
     let output = Command::new("gio").arg("trash").arg(path).env("LC_ALL", "C.UTF-8").output();
@@ -16,6 +16,12 @@ pub fn move_to_trash(path: &Path) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err("gio is not installed".into()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+pub const NOT_INSTALLED: &str = "Thunar is not installed";
+
+pub fn available() -> bool {
+    thunar_installed(std::env::var_os("PATH").as_deref())
 }
 
 fn thunar_installed(path: Option<&OsStr>) -> bool {

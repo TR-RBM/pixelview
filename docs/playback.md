@@ -1,0 +1,108 @@
+## refid: 300
+
+```text
+//! The video the viewer shows: its shown frame, size, length and position, whether it plays, and
+//! the size in which the helper renders its frames. Hides the video client from the app.
+```
+
+## refid: 301
+
+```text
+/// The largest side of a frame the helper renders. The shared memory is sized for it, but only the
+/// pages of the frames rendered are used: 4096 x 4096 reserves 192 MiB of address space, a 1080p
+/// frame uses 8 MiB of it. A video larger than this is drawn enlarged from a frame of this size.
+```
+
+## refid: 302
+
+```text
+/// The first frame is asked for at this size, before the size of the video is known, and never
+/// shown: a frame of a guessed size would show the video stretched or with bars.
+```
+
+## refid: 303
+
+```text
+/// Sizes asked for whose frames are still shown; older sizes are refused and only cost a frame.
+```
+
+## refid: 304
+
+```text
+/// Environment variable naming mpv's audio output, for example "null" in tests.
+```
+
+## refid: 305
+
+```text
+/// How large the video is shown: fitted into a window of this size, or at a scale of its own size.
+```
+
+## refid: 306
+
+```text
+/// The frame size for `native` shown at `scale`: never larger than the video, so that the helper
+/// only reduces and the viewer enlarges as it does images, and never larger than MAX_FRAME_SIDE.
+```
+
+## refid: 307
+
+```text
+/// Starts the helper; the first frame arrives through `poll`.
+```
+
+## refid: 308
+
+```text
+/// Takes every event that has arrived. An error is returned once; the last frame stays.
+```
+
+## refid: 309
+
+```text
+/// Asks for frames of the size at which the video is shown.
+```
+
+## refid: 310
+
+```text
+/// The display size of the video, known before its first frame is shown.
+```
+
+## refid: 311
+
+```text
+/// The shown frame and how many video pixels one frame pixel stands for.
+```
+
+## refid: 312
+
+```text
+/// A copy of the shown frame as an image frame, to show once the helper is gone.
+```
+
+## refid: 313
+
+```text
+/// The time of the shown frame in seconds.
+```
+
+## refid: 314
+
+```text
+/// At the end of the video, or stopped by an error.
+```
+
+## refid: 315
+
+```text
+/// Plays on; at the end it plays from the start.
+```
+
+## refid: 316
+
+```text
+/// A seek to the length or past it ends at the last frame. mpv reports the end only while it
+    /// plays; after a seek there while paused it sends nothing, and playing on does nothing.
+```
+

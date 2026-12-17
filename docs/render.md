@@ -94,3 +94,30 @@
 /// a reduced view.
 ```
 
+## refid: 317
+
+```text
+/// How many times cheaper a pixel is to copy than to sample; a copy of a 1080p frame then runs on
+/// 4 threads instead of 31, which the memory bandwidth limits anyway.
+```
+
+## refid: 318
+
+```text
+/// The `length` pixels from `index` on, for one thread; the threads of a draw take distinct rows.
+```
+
+## refid: 319
+
+```text
+/// How a picture stores its pixels: an image frame as bytes with 3 or 4 channels, a video frame as
+/// words 0x00RRGGBB with rows of `stride` words, which are always opaque.
+```
+
+## refid: 320
+
+```text
+// A frame shown at its own size, not turned, is copied row by row; the top byte of
+            // mpv's bgr0 is padding and is cleared, as the window buffer wants it zero.
+```
+

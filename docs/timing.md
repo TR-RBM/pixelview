@@ -22,3 +22,9 @@
 /// `new_image` is the size of an image that this window shows for the first time.
 ```
 
+## refid: 321
+
+```text
+/// A new video frame was drawn: its playback position and the size the helper rendered it at.
+```
+

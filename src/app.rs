@@ -17,14 +17,16 @@ use crate::config::{Config, INTERVAL_MIN_MS};
 use crate::frame::Frame;
 use crate::loader::{self, Entry, SortBy};
 use crate::orient::Orient;
-use crate::render::{self, Rect, Scene, Target, Tone, View};
+use crate::playback::{Playback, Shown};
+use crate::render::{self, Picture, Rect, Scene, Target, Tone, View};
 use crate::save::{self, SaveRequest, Saved};
 use crate::startup::Gate;
 use crate::text::Text;
 use crate::timing::Timing;
 use crate::tone::Adjust;
 use crate::trash;
-use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, List, Picker, Slider, Toggle, Values};
+use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, List, Picker, Slider, Toggle, Values, VideoValues};
+use crate::video;
 
 /// refid: 1
 const MEMORY_LIMIT: u64 = 1_000_000_000;
@@ -39,6 +41,10 @@ const PANEL_REST: Duration = Duration::from_secs(2);
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 const NOTICE_TIME: Duration = Duration::from_secs(3);
 const WHEEL_PIXELS_PER_STEP: f64 = 15.0;
+const SEEK_STEP: f64 = 5.0;
+const VOLUME_STEP: i64 = 5;
+/// refid: 289
+const FIRST_FRAME_WAIT: Duration = Duration::from_secs(10);
 
 pub enum Message {
     Frame { job: u64, orient: Orient, frame: Frame },
@@ -115,6 +121,7 @@ fn run_job(id: u64, path: PathBuf, limit: u64, cancel: Arc<AtomicBool>, outbox: 
 struct Image {
     path: PathBuf,
     frames: Vec<Frame>,
+    video: Option<Playback>,
     file_orient: Orient,
     orient: Orient,
     adjust: Adjust,
@@ -131,6 +138,7 @@ impl Image {
         Image {
             path,
             frames: vec![frame],
+            video: None,
             file_orient: orient,
             orient,
             adjust: Adjust::default(),
@@ -143,9 +151,34 @@ impl Image {
         }
     }
 
+    fn from_video(path: PathBuf, video: Playback) -> Image {
+        Image {
+            path,
+            frames: Vec::new(),
+            video: Some(video),
+            file_orient: Orient::NORMAL,
+            orient: Orient::NORMAL,
+            adjust: Adjust::default(),
+            tone: Tone::new(Adjust::default()),
+            current: 0,
+            loading: false,
+            playing: true,
+            next_frame_at: None,
+            played_once: false,
+        }
+    }
+
+    /// refid: 290
+    fn size(&self) -> (u32, u32) {
+        match &self.video {
+            Some(video) => video.size().unwrap_or((1, 1)),
+            None => (self.frames[self.current].width, self.frames[self.current].height),
+        }
+    }
+
     fn shown_size(&self) -> (u32, u32) {
-        let frame = &self.frames[self.current];
-        self.orient.shown_size(frame.width, frame.height)
+        let (width, height) = self.size();
+        self.orient.shown_size(width, height)
     }
 
     fn animated(&self) -> bool {
@@ -182,6 +215,13 @@ struct Preload {
     image: Option<Image>,
     done: bool,
     failed: bool,
+}
+
+/// refid: 291
+struct Starting {
+    path: PathBuf,
+    playback: Playback,
+    since: Instant,
 }
 
 struct Slideshow {
@@ -223,6 +263,7 @@ pub struct App {
     job: Option<Job>,
     next_job: u64,
     pending_path: Option<PathBuf>,
+    starting: Option<Starting>,
     preload: Option<Preload>,
     kept: Option<Image>,
     direction: isize,
@@ -248,6 +289,8 @@ pub struct App {
     dialog: Option<(Dialog, PathBuf)>,
     help: bool,
     notice: Option<(String, Instant)>,
+    seek_drag: Option<f64>,
+    video_frame_new: bool,
 
     redraw_all: bool,
     redraw_overlays: bool,
@@ -272,6 +315,7 @@ impl App {
             job: None,
             next_job: 1,
             pending_path: None,
+            starting: None,
             preload: None,
             kept: None,
             direction: 1,
@@ -296,6 +340,8 @@ impl App {
             dialog: None,
             help: false,
             notice: None,
+            seek_drag: None,
+            video_frame_new: false,
             redraw_all: true,
             redraw_overlays: false,
             overlays_drawn: Rect::default(),
@@ -315,6 +361,10 @@ impl App {
     /// refid: 6
     pub fn open(&mut self, path: &Path, approved: bool) {
         self.dialog = None;
+        self.starting = None;
+        if loader::is_video(path) {
+            return self.start_video(path);
+        }
         if let Some(kept) = self.kept.take_if(|kept| kept.path == path) {
             self.job = None;
             self.pending_path = None;
@@ -341,6 +391,42 @@ impl App {
         self.job = Some(self.start_job(path, if approved { u64::MAX } else { MEMORY_LIMIT }));
     }
 
+    fn start_video(&mut self, path: &Path) {
+        self.job = None;
+        self.preload = None;
+        let waker = self.outbox.waker.clone();
+        let wake = Box::new(move || {
+            if let Some(waker) = waker.get() {
+                let _ = waker.send_event(());
+            }
+        });
+        match Playback::start(path, &self.config.sound, wake) {
+            Ok(playback) => {
+                self.pending_path = Some(path.to_path_buf());
+                self.starting = Some(Starting { path: path.to_path_buf(), playback, since: Instant::now() });
+            }
+            Err(error) => {
+                self.pending_path = None;
+                self.show_failure(path.to_path_buf(), error.to_string());
+            }
+        }
+    }
+
+    /// refid: 292
+    fn show_failure(&mut self, path: PathBuf, reason: String) {
+        let name = path.file_name().map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy()).into_owned();
+        self.content = Content::Failed { path: path.clone(), name, reason };
+        self.set_title();
+        if self.folder.as_deref() != path.parent() {
+            self.list_folder(&path);
+        }
+        if let Some(slideshow) = &mut self.slideshow {
+            slideshow.shown_at = Instant::now();
+        }
+        self.preload_next();
+        self.redraw_all = true;
+    }
+
     fn window_size(&self) -> (u32, u32) {
         self.graphics.as_ref().map_or((0, 0), |graphics| graphics.size)
     }
@@ -363,11 +449,29 @@ impl App {
         }
     }
 
+    fn video(&self) -> Option<&Playback> {
+        self.image().and_then(|image| image.video.as_ref())
+    }
+
+    fn video_mut(&mut self) -> Option<&mut Playback> {
+        self.image_mut().and_then(|image| image.video.as_mut())
+    }
+
+    /// refid: 293
+    fn video_command(&mut self, command: impl FnOnce(&mut Playback) -> Result<(), video::Error>) -> bool {
+        let Some(video) = self.video_mut() else { return false };
+        if let Err(error) = command(video) {
+            self.notify(error.to_string());
+        }
+        self.redraw_overlays = true;
+        true
+    }
+
     fn install(&mut self, image: Image) {
         let path = image.path.clone();
         if let Content::Image(mut left) = std::mem::replace(&mut self.content, Content::Image(image)) {
             self.kept = None;
-            if !left.loading && left.path != path && left.bytes() <= NEIGHBOUR_BUDGET {
+            if !left.loading && left.video.is_none() && left.path != path && left.bytes() <= NEIGHBOUR_BUDGET {
                 left.reset_view();
                 self.kept = Some(left);
             }
@@ -535,6 +639,9 @@ impl App {
             if let Some(image) = self.image_mut() {
                 image.playing = true;
             }
+            if self.video().is_some_and(|video| !video.playing() && !video.ended()) {
+                self.video_command(Playback::play);
+            }
             self.preload_next();
         } else {
             self.slideshow = None;
@@ -557,6 +664,9 @@ impl App {
     fn preload_next(&mut self) {
         let (next, limit) = if self.slideshow.is_some() { (self.slideshow_next(), MEMORY_LIMIT) } else { (self.browse_next(), NEIGHBOUR_BUDGET) };
         let Some(next) = next else { return };
+        if loader::is_video(&next) {
+            return;
+        }
         if self.current_path().as_ref() == Some(&next)
             || self.preload.as_ref().is_some_and(|preload| preload.job.path == next)
             || self.kept.as_ref().is_some_and(|kept| kept.path == next)
@@ -613,8 +723,20 @@ impl App {
         self.redraw_overlays = true;
     }
 
+    fn video_values(&self) -> Option<VideoValues> {
+        let video = self.video()?;
+        Some(VideoValues {
+            playing: video.playing() && self.slideshow.as_ref().is_none_or(|slideshow| slideshow.paused_after.is_none()),
+            time: self.seek_drag.unwrap_or_else(|| video.time()),
+            duration: video.duration(),
+            volume: self.config.sound.volume,
+            mute: self.config.sound.mute,
+        })
+    }
+
     fn values(&self) -> Values {
         Values {
+            video: self.video_values(),
             always_on_top: self.config.window.always_on_top,
             slideshow: self.slideshow.is_some(),
             shuffle: self.config.slideshow.shuffle,
@@ -720,6 +842,9 @@ impl App {
     }
 
     fn save(&mut self) {
+        if self.video().is_some() {
+            return self.notify("Save not supported: video".into());
+        }
         let Some(image) = self.image() else { return };
         let (path, file_orient, view_orient, adjust) = (image.path.clone(), image.file_orient, image.orient, image.adjust);
         let outbox = self.outbox.clone();
@@ -735,9 +860,27 @@ impl App {
             return;
         }
         let Some(path) = self.image().map(|image| image.path.clone()) else { return };
+        let mut helper = None;
+        if let Some(image) = self.image_mut().filter(|image| image.video.is_some()) {
+            if !trash::available() {
+                return self.notify(format!("Not moved to trash: {}", trash::NOT_INSTALLED));
+            }
+            // refid: 294
+            if let Some(video) = image.video.take() {
+                helper = Some(video.pid());
+                image.frames = video.still().into_iter().collect();
+                if image.frames.is_empty() {
+                    image.video = Some(video);
+                    return;
+                }
+            }
+        }
         self.trashing = true;
         let outbox = self.outbox.clone();
         std::thread::spawn(move || {
+            if let Some(pid) = helper {
+                wait_for_exit(pid);
+            }
             let result = trash::move_to_trash(&path);
             outbox.send(Message::Trashed { path, result });
         });
@@ -838,6 +981,10 @@ impl App {
         match hit {
             Hit::Toggle(toggle) => self.toggle(toggle),
             Hit::Action(action) => self.act(action),
+            Hit::Play | Hit::Pause => self.toggle_pause(),
+            Hit::Mute => {
+                self.toggle_mute();
+            }
             Hit::SortField => self.open_list = (self.open_list != Some(List::SortBy)).then_some(List::SortBy),
             Hit::SortChoice(choice) => {
                 self.open_list = None;
@@ -904,6 +1051,14 @@ impl App {
     fn drag_slider(&mut self, slider: Slider, x: f64) {
         let Some(position) = self.layout().slider_position(slider, x) else { return };
         match slider {
+            Slider::Position => {
+                if let Some(duration) = self.video().and_then(Playback::duration) {
+                    let target = position * duration;
+                    self.seek_drag = Some(target);
+                    self.video_command(|video| video.seek_to(target));
+                }
+            }
+            Slider::Volume => self.set_volume((position * f64::from(crate::config::VOLUME_MAX)).round() as i64),
             Slider::Brightness => self.set_adjust(|adjust| adjust.brightness = ui::position_to_adjust(position)),
             Slider::Contrast => self.set_adjust(|adjust| adjust.contrast = ui::position_to_adjust(position)),
             Slider::Interval => self.set_interval(ui::position_to_interval(position)),
@@ -913,6 +1068,10 @@ impl App {
 
     fn step_slider(&mut self, slider: Slider, steps: i32) {
         match slider {
+            Slider::Position => {
+                self.seek_by(f64::from(steps) * SEEK_STEP);
+            }
+            Slider::Volume => self.set_volume(i64::from(self.config.sound.volume) + i64::from(steps) * VOLUME_STEP),
             Slider::Brightness => self.set_adjust(|adjust| adjust.brightness = (adjust.brightness + steps).clamp(-100, 100)),
             Slider::Contrast => self.set_adjust(|adjust| adjust.contrast = (adjust.contrast + steps).clamp(-100, 100)),
             Slider::Interval => {
@@ -1028,6 +1187,9 @@ impl App {
                 Drag::PanelEdge => self.store_config(),
                 Drag::Slider(_) | Drag::Image | Drag::None => {}
             }
+            if self.seek_drag.take().is_some() {
+                self.redraw_overlays = true;
+            }
             self.pointer_moved(x, y);
         }
     }
@@ -1059,6 +1221,12 @@ impl App {
                 image.playing = !paused;
                 image.next_frame_at = None;
             }
+            self.video_command(|video| match paused {
+                true => video.pause(),
+                false if video.ended() => Ok(()),
+                false => video.play(),
+            });
+        } else if self.video_command(Playback::toggle) {
         } else if let Some(image) = self.image_mut() {
             if image.animated() {
                 image.playing = !image.playing;
@@ -1068,6 +1236,9 @@ impl App {
     }
 
     fn step_frame(&mut self, offset: isize) {
+        if self.video_command(|video| video.step(offset > 0)) {
+            return;
+        }
         if let Some(image) = self.image_mut() {
             if image.animated() {
                 image.playing = false;
@@ -1075,6 +1246,47 @@ impl App {
                 image.current = (image.current as isize + offset).rem_euclid(image.frames.len() as isize) as usize;
                 self.redraw_all = true;
             }
+        }
+    }
+
+    fn set_volume(&mut self, volume: i64) {
+        let volume = volume.clamp(0, i64::from(crate::config::VOLUME_MAX)) as u32;
+        self.config.sound.volume = volume;
+        self.video_command(|video| video.set_volume(volume));
+        self.store_config();
+    }
+
+    fn toggle_mute(&mut self) {
+        let mute = !self.config.sound.mute;
+        self.config.sound.mute = mute;
+        self.video_command(|video| video.set_mute(mute));
+        self.store_config();
+    }
+
+    fn seek_by(&mut self, seconds: f64) -> bool {
+        self.video_command(|video| video.seek_by(seconds))
+    }
+
+    /// refid: 295
+    fn video_key(&mut self, key: &Key, shift: bool, control: bool) -> bool {
+        if self.video().is_none() {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::ArrowRight) if shift => self.seek_by(SEEK_STEP),
+            Key::Named(NamedKey::ArrowLeft) if shift => self.seek_by(-SEEK_STEP),
+            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
+                let step = if matches!(key, Key::Named(NamedKey::ArrowUp)) { VOLUME_STEP } else { -VOLUME_STEP };
+                self.set_volume(i64::from(self.config.sound.volume) + step);
+                self.notify(format!("Volume {} %", self.config.sound.volume));
+                true
+            }
+            Key::Character(text) if !control && text.eq_ignore_ascii_case("m") => {
+                self.toggle_mute();
+                self.notify(if self.config.sound.mute { "Mute On" } else { "Mute Off" }.into());
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1105,6 +1317,9 @@ impl App {
                 self.redraw_overlays = true;
                 return;
             }
+        }
+        if self.video_key(key, shift, control) {
+            return;
         }
         match key {
             Key::Named(NamedKey::Escape) => self.quit(event_loop),
@@ -1176,16 +1391,7 @@ impl App {
                         preload.failed = true;
                     } else if let Some(current) = self.job.take_if(|current| current.id == job) {
                         if self.pending_path.take().is_some() {
-                            let name = current.path.file_name().map_or_else(|| current.path.to_string_lossy(), |name| name.to_string_lossy());
-                            self.content = Content::Failed { path: current.path.clone(), name: name.into_owned(), reason };
-                            self.set_title();
-                            if self.folder.as_deref() != current.path.parent() {
-                                self.list_folder(&current.path);
-                            }
-                            if let Some(slideshow) = &mut self.slideshow {
-                                slideshow.shown_at = Instant::now();
-                            }
-                            self.preload_next();
+                            self.show_failure(current.path.clone(), reason);
                         } else if let Some(image) = self.image_mut() {
                             image.loading = false;
                             self.notify(reason);
@@ -1250,10 +1456,69 @@ impl App {
                     self.trashing = false;
                     match result {
                         Ok(()) => self.trashed(path),
-                        Err(reason) => self.notify(format!("Not moved to trash: {reason}")),
+                        Err(reason) => {
+                            self.notify(format!("Not moved to trash: {reason}"));
+                            let stopped = self.image().is_some_and(|image| image.path == path && image.video.is_none());
+                            if stopped && loader::is_video(&path) && self.pending_path.is_none() {
+                                self.open(&path, false);
+                            }
+                        }
                     }
                 }
             }
+        }
+        self.video_events();
+    }
+
+    fn shown_for_start(&self) -> Shown {
+        let (width, height) = self.window_size();
+        if self.zoomed { Shown::Scale(self.view.scale) } else { Shown::Fit(width, height) }
+    }
+
+    /// refid: 296
+    fn video_events(&mut self) {
+        let shown = self.shown_for_start();
+        if let Some(starting) = &mut self.starting {
+            let result = starting.playback.poll().and_then(|update| match update.size {
+                true => starting.playback.show(shown),
+                false => Ok(()),
+            });
+            if let Err(error) = result {
+                let Some(starting) = self.starting.take() else { return };
+                self.pending_path = None;
+                self.show_failure(starting.path, error.to_string());
+            } else if starting.playback.has_frame() {
+                let Some(starting) = self.starting.take() else { return };
+                self.pending_path = None;
+                self.video_frame_new = true;
+                self.install(Image::from_video(starting.path, starting.playback));
+            }
+        }
+        let Some(video) = self.video_mut() else { return };
+        match video.poll() {
+            Ok(update) => {
+                if update.frame {
+                    self.video_frame_new = true;
+                    self.redraw_all = true;
+                }
+                if update.size && !self.zoomed {
+                    self.place_image();
+                    self.redraw_all = true;
+                }
+                if update.state {
+                    self.redraw_overlays = true;
+                }
+            }
+            Err(error) => self.notify(error.to_string()),
+        }
+    }
+
+    /// refid: 297
+    fn sync_video_size(&mut self) {
+        let scale = self.view.scale;
+        let Some(video) = self.video_mut() else { return };
+        if let Err(error) = video.show(Shown::Scale(scale)) {
+            self.notify(error.to_string());
         }
     }
 
@@ -1289,6 +1554,18 @@ impl App {
                 sooner(*until);
             }
         }
+        if let Some(starting) = &self.starting {
+            let deadline = starting.since + FIRST_FRAME_WAIT;
+            if now >= deadline {
+                if let Some(starting) = self.starting.take() {
+                    self.pending_path = None;
+                    let seconds = FIRST_FRAME_WAIT.as_secs();
+                    self.show_failure(starting.path, format!("The video player sent no picture within {seconds} s"));
+                }
+            } else {
+                sooner(deadline);
+            }
+        }
         let mut frame_changed = false;
         if let Content::Image(image) = &mut self.content {
             if image.playing && image.animated() {
@@ -1317,7 +1594,10 @@ impl App {
         if let Some(slideshow) = &self.slideshow {
             if slideshow.paused_after.is_none() && self.pending_path.is_none() {
                 let due = slideshow.shown_at + self.interval();
-                let animation_runs = self.image().is_some_and(|image| (image.animated() || image.loading) && !image.played_once);
+                let animation_runs = self.image().is_some_and(|image| match &image.video {
+                    Some(video) => !video.ended(),
+                    None => (image.animated() || image.loading) && !image.played_once,
+                });
                 if now >= due && !animation_runs {
                     self.advance_slideshow();
                     if let Some(slideshow) = &self.slideshow {
@@ -1332,6 +1612,7 @@ impl App {
     }
 
     fn redraw(&mut self) {
+        let values = self.values();
         let Some(graphics) = &mut self.graphics else { return };
         let (width, height) = graphics.size;
         if let Some(gate) = &self.gate {
@@ -1350,24 +1631,6 @@ impl App {
         let scale = graphics.scale;
         let bounds = Rect::new(0, 0, width as i32, height as i32);
 
-        let values = Values {
-            always_on_top: self.config.window.always_on_top,
-            slideshow: self.slideshow.is_some(),
-            shuffle: self.config.slideshow.shuffle,
-            repeat: self.config.slideshow.repeat,
-            fullscreen: self.config.window.fullscreen,
-            sort_by: self.config.sort_by,
-            adjust: match &self.content {
-                Content::Image(image) => image.adjust,
-                _ => Adjust::default(),
-            },
-            interval_ms: self.config.slideshow.interval_ms,
-            background: self.config.window.background,
-            panel_width: self.config.window.panel_width,
-            title: self.config.window.title,
-            open_list: self.open_list,
-            picker: self.picker.clone(),
-        };
         let layout = self.panel_visible.then(|| Layout::new(&values, width, scale));
         let dialog_layout = self.dialog.as_ref().map(|(dialog, _)| DialogLayout::new(dialog, width, height, scale));
         let mut overlays = Rect::default();
@@ -1399,7 +1662,10 @@ impl App {
 
         let mut target = Target { pixels: &mut buffer, width: width as usize, height: height as usize };
         let scene = match &self.content {
-            Content::Image(image) => Some(Scene { frame: &image.frames[image.current], orient: image.orient, view: self.view, tone: &image.tone }),
+            Content::Image(image) => match &image.video {
+                Some(video) => video.picture().map(|(picture, factor)| Scene { picture, orient: image.orient, view: frame_view(self.view, factor), tone: &image.tone }),
+                None => Some(Scene { picture: Picture::of(&image.frames[image.current]), orient: image.orient, view: self.view, tone: &image.tone }),
+            },
             _ => None,
         };
         render::draw(&mut target, clip, scene.as_ref(), self.config.window.background);
@@ -1443,12 +1709,14 @@ impl App {
         let settled = !self.config.window.fullscreen
             || graphics.window.current_monitor().is_none_or(|monitor| monitor.size() == PhysicalSize::new(width, height));
         let reported = match &self.content {
-            Content::Image(image) if self.report_image && settled => {
-                let frame = &image.frames[image.current];
-                Some((frame.width, frame.height))
-            }
+            Content::Image(image) if self.report_image && settled => Some(image.size()),
             _ => None,
         };
+        if std::mem::take(&mut self.video_frame_new)
+            && let Some((video, (picture, _))) = self.video().and_then(|video| Some((video, video.picture()?)))
+        {
+            self.timing.video(video.time(), (picture.width, picture.height));
+        }
         self.report_image &= !settled;
         self.timing.drawn(reported, (width, height), settled);
         if !self.fonts_warmed && self.pending_path.is_none() {
@@ -1474,6 +1742,20 @@ impl App {
             self.place_image();
         }
         self.redraw_all = true;
+    }
+}
+
+/// refid: 298
+fn frame_view(view: View, factor: f64) -> View {
+    let scale = view.scale * factor;
+    View { scale: if (scale - 1.0).abs() < 1e-9 { 1.0 } else { scale }, ..view }
+}
+
+/// refid: 299
+fn wait_for_exit(pid: u32) {
+    let start = Instant::now();
+    while Path::new(&format!("/proc/{pid}")).exists() && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -1591,6 +1873,7 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.receive();
         let mut wake = self.tick(Instant::now());
+        self.sync_video_size();
         if self.redraw_all || self.redraw_overlays {
             self.redraw();
         } else if !self.trashing {

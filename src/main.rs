@@ -7,6 +7,7 @@ mod frame;
 mod icons;
 mod loader;
 mod orient;
+mod playback;
 mod render;
 mod save;
 mod startup;

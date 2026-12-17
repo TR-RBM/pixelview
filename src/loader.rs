@@ -17,6 +17,9 @@ use crate::orient::Orient;
 pub const EXTENSIONS: [&str; 10] =
     ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "ico"];
 
+pub const VIDEO_EXTENSIONS: [&str; 12] =
+    ["mp4", "m4v", "mkv", "webm", "mov", "avi", "mpg", "mpeg", "ts", "ogv", "wmv", "flv"];
+
 const FORMATS: [ImageFormat; 8] = [
     ImageFormat::Jpeg,
     ImageFormat::Png,
@@ -31,10 +34,18 @@ const FORMATS: [ImageFormat; 8] = [
 pub const NOT_SUPPORTED: &str = "File format is not supported";
 const TOO_LARGE: &str = "Image is too large";
 
-pub fn has_supported_extension(path: &Path) -> bool {
+fn extension_in(path: &Path, known: &[&str]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+        .is_some_and(|extension| known.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+}
+
+pub fn has_supported_extension(path: &Path) -> bool {
+    extension_in(path, &EXTENSIONS) || is_video(path)
+}
+
+pub fn is_video(path: &Path) -> bool {
+    extension_in(path, &VIDEO_EXTENSIONS)
 }
 
 #[derive(Clone, Copy)]
@@ -338,6 +349,10 @@ mod tests {
         assert!(has_supported_extension(Path::new("b.tiff")));
         assert!(!has_supported_extension(Path::new("b.xyz")));
         assert!(!has_supported_extension(Path::new("jpg")));
+        assert!(has_supported_extension(Path::new("a/film.MKV")));
+        assert!(is_video(Path::new("a/film.webm")));
+        assert!(!is_video(Path::new("a/b.png")));
+        assert!(!is_video(Path::new("mp4")));
     }
 
     #[test]

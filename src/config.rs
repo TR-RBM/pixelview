@@ -7,6 +7,7 @@ use crate::loader::SortBy;
 pub const PANEL_WIDTH: u32 = 236;
 pub const INTERVAL_DEFAULT_MS: u64 = 5000;
 pub const INTERVAL_MIN_MS: u64 = 100;
+pub const VOLUME_MAX: u32 = 100;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -103,12 +104,26 @@ impl Default for Slideshow {
     }
 }
 
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sound {
+    pub volume: u32,
+    pub mute: bool,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Sound { volume: VOLUME_MAX, mute: false }
+    }
+}
+
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub sort_by: SortBy,
     pub window: WindowState,
     pub slideshow: Slideshow,
+    pub sound: Sound,
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -127,6 +142,7 @@ impl Config {
             .unwrap_or_default();
         config.slideshow.interval_ms = config.slideshow.interval_ms.max(INTERVAL_MIN_MS);
         config.window.panel_width = config.window.panel_width.max(PANEL_WIDTH);
+        config.sound.volume = config.sound.volume.min(VOLUME_MAX);
         config
     }
 
@@ -153,6 +169,7 @@ mod tests {
         assert_eq!(config.sort_by, SortBy::Name);
         assert_eq!(config.window.background, Background::Black);
         assert_eq!(config.window.title, Title::FileName);
+        assert_eq!(config.sound, Sound { volume: 100, mute: false });
     }
 
     #[test]
@@ -176,6 +193,7 @@ mod tests {
         config.window.background = Background::Checkerboard;
         config.window.title = Title::Path;
         config.slideshow.interval_ms = 3_723_004;
+        config.sound = Sound { volume: 35, mute: true };
         let content = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&content).unwrap(), config);
     }
@@ -186,5 +204,6 @@ mod tests {
         assert!(config.slideshow.shuffle);
         assert!(config.window.fullscreen);
         assert_eq!(config.slideshow.interval_ms, 5000);
+        assert_eq!(config.sound.volume, 100);
     }
 }

@@ -79,3 +79,73 @@
             // frame is allocated once and at its final size.
 ```
 
+## refid: 289
+
+```text
+/// How long a video may take from its start to its first frame before it counts as failed. The
+/// helper itself reports a file it cannot play; this only catches a helper that hangs.
+```
+
+## refid: 290
+
+```text
+/// The size of the image, or the display size of the video, before rotation.
+```
+
+## refid: 291
+
+```text
+/// A video whose first frame has not come yet; the file shown before stays until it does.
+```
+
+## refid: 292
+
+```text
+/// Shows the file name and the reason in place of a file that could not be opened.
+```
+
+## refid: 293
+
+```text
+/// Runs a command on the shown video; an error of the video player becomes a notice.
+    /// Returns whether a video is shown.
+```
+
+## refid: 294
+
+```text
+// The helper has the file open; it ends first and its last frame stays as a still.
+```
+
+## refid: 295
+
+```text
+/// The keys of a shown video; false if no video is shown or the key is not one of them.
+```
+
+## refid: 296
+
+```text
+/// Takes the events of the starting and of the shown video.
+```
+
+## refid: 297
+
+```text
+/// Asks the shown video for frames of the size it is shown at.
+```
+
+## refid: 298
+
+```text
+/// The view of a video frame that stands for `factor` video pixels per frame pixel. A factor that
+/// makes the frame fill its place one to one is snapped to 1, so that the frame is copied, not averaged.
+```
+
+## refid: 299
+
+```text
+/// Waits until the process `pid` has ended and was reaped, at most a little longer than the video
+/// client gives a helper before it kills it.
+```
+

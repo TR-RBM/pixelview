@@ -6,12 +6,6 @@
 //! decoder ends only the helper.
 ```
 
-## refid: 209
-
-```text
-// The viewer does not show videos yet; until it does, only the tests use this module.
-```
-
 ## refid: 210
 
 ```text
@@ -252,5 +246,12 @@
 
 ```text
 /// Stores the error, so that every later call returns it, and kills the helper.
+```
+
+## refid: 325
+
+```text
+// The viewer leaves parts of the client to the tests: releasing a frame by hand, the statistics,
+// the parsing of commands.
 ```
 

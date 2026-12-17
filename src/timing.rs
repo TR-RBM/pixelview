@@ -48,6 +48,14 @@ impl Timing {
         }
     }
 
+    /// refid: 321
+    pub fn video(&self, time: f64, frame: (u32, u32)) {
+        if self.enabled {
+            let (width, height) = frame;
+            eprintln!("timing video t_ns={} time={time:.4} frame={width}x{height}", now_ns());
+        }
+    }
+
     pub fn forget_input(&mut self) {
         self.input = None;
     }

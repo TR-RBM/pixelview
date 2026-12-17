@@ -1,4 +1,4 @@
-use crate::config::{Background, PANEL_WIDTH, Title};
+use crate::config::{Background, PANEL_WIDTH, Title, VOLUME_MAX};
 use crate::icons::{ICON_SIZE, IconId, IconPixels, icon};
 use crate::loader::SortBy;
 use crate::render::{Rect, Target, blend_linear, fill};
@@ -32,6 +32,7 @@ const FIELD: i32 = 24;
 const RESET_WIDTH: i32 = 56;
 const KNOB: i32 = 6;
 const EDGE_GRIP: i32 = 4;
+const TIME_GAP: i32 = 6;
 const SMALL: i32 = 6;
 const NORMAL: i32 = 7;
 const LARGE: i32 = 9;
@@ -55,6 +56,8 @@ pub enum Action {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Slider {
+    Position,
+    Volume,
     Brightness,
     Contrast,
     Interval,
@@ -64,6 +67,9 @@ pub enum Slider {
 pub enum Hit {
     Panel,
     PanelEdge,
+    Play,
+    Pause,
+    Mute,
     Toggle(Toggle),
     Action(Action),
     SortField,
@@ -88,6 +94,9 @@ pub enum Hit {
 impl Hit {
     pub fn tooltip(self) -> Option<&'static str> {
         Some(match self {
+            Hit::Play => "Play (Space)",
+            Hit::Pause => "Pause (Space)",
+            Hit::Mute => "Mute (M)",
             Hit::Toggle(Toggle::AlwaysOnTop) => "Always on Top",
             Hit::Toggle(Toggle::Slideshow) => "Slideshow (F5)",
             Hit::Toggle(Toggle::Shuffle) => "Shuffle",
@@ -192,6 +201,23 @@ pub fn position_to_interval(position: f64) -> u64 {
     stepped.clamp(INTERVAL_SLIDER_MIN_MS, INTERVAL_SLIDER_MAX_MS)
 }
 
+/// refid: 322
+pub fn format_time(seconds: f64, long: bool) -> String {
+    let whole = if seconds.is_finite() { seconds.max(0.0) as u64 } else { 0 };
+    let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if long || hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+}
+
+/// refid: 323
+pub fn playback_time(time: f64, duration: Option<f64>) -> (String, String) {
+    let long = duration.is_some_and(|duration| duration >= 3600.0);
+    let position = format_time(time, long);
+    match duration {
+        Some(duration) => (position, format_time(duration, long)),
+        None => (position, String::new()),
+    }
+}
+
 pub fn adjust_to_position(value: i32) -> f64 {
     f64::from(value + 100) / 200.0
 }
@@ -200,7 +226,27 @@ pub fn position_to_adjust(position: f64) -> i32 {
     (position.clamp(0.0, 1.0) * 200.0).round() as i32 - 100
 }
 
+/// refid: 324
+#[derive(Clone, PartialEq, Debug)]
+pub struct VideoValues {
+    pub playing: bool,
+    pub time: f64,
+    pub duration: Option<f64>,
+    pub volume: u32,
+    pub mute: bool,
+}
+
+impl VideoValues {
+    fn position(&self) -> f64 {
+        match self.duration {
+            Some(duration) if duration > 0.0 => (self.time / duration).clamp(0.0, 1.0),
+            _ => 0.0,
+        }
+    }
+}
+
 pub struct Values {
+    pub video: Option<VideoValues>,
     pub always_on_top: bool,
     pub slideshow: bool,
     pub shuffle: bool,
@@ -240,6 +286,7 @@ struct Widget {
 
 enum Label {
     Heading { text: &'static str, x: i32, baseline: i32 },
+    Text { text: String, x: i32, baseline: i32, size: i32 },
     Row { icon: IconId, text: &'static str, row: Rect },
     Small { text: &'static str, rect: Rect },
     Large { text: &'static str, rect: Rect },
@@ -321,6 +368,36 @@ impl Builder {
         let rect = self.rect(CONTROL_X, top, self.control_width(), SLIDER_ROW);
         self.widgets.push(Widget { rect, hit: Hit::Slider(slider), kind: Kind::Slider { position } });
     }
+
+    fn video(&mut self, video: &VideoValues) {
+        self.heading("Video");
+        self.y -= 1;
+        let top = self.row(IconId::Playback, "Playback", BUTTON_ROW);
+        let (icon, hit) = if video.playing { (IconId::Pause, Hit::Pause) } else { (IconId::Play, Hit::Play) };
+        self.buttons(top, BUTTON_STEP, &[(icon, hit, false)]);
+        let room = self.control_width() - BUTTON - TIME_GAP;
+        let (position, length) = playback_time(video.time, video.duration);
+        let spaced = format!("{position} / {length}");
+        let choices = [(spaced.clone(), NORMAL), (spaced, SMALL), (format!("{position}/{length}"), SMALL)];
+        let (text, size) = match length.is_empty() {
+            true => (position, NORMAL),
+            false => choices.into_iter().find(|(text, size)| text::width(text, *size) <= room).unwrap_or((position, SMALL)),
+        };
+        let baseline = self.origin_y + (top * 2 + BUTTON_ROW) * self.scale / 2 + text::cap_height(size * self.scale) / 2;
+        let x = self.origin_x + (CONTROL_X + BUTTON + TIME_GAP) * self.scale;
+        self.labels.push(Label::Text { text, x, baseline, size });
+        let top = self.row(IconId::Position, "Position", SLIDER_ROW);
+        self.slider(top, Slider::Position, video.position());
+        let top = self.row(IconId::Volume, "Volume", BUTTON_ROW);
+        let width = self.control_width() - BUTTON - TIME_GAP;
+        let rect = self.rect(CONTROL_X, top, width, BUTTON_ROW);
+        let position = f64::from(video.volume.min(VOLUME_MAX)) / f64::from(VOLUME_MAX);
+        self.widgets.push(Widget { rect, hit: Hit::Slider(Slider::Volume), kind: Kind::Slider { position } });
+        let mute = self.rect(CONTROL_X + width + TIME_GAP, top + (BUTTON_ROW - BUTTON) / 2, BUTTON, BUTTON);
+        let icon = if video.mute { IconId::MuteOn } else { IconId::MuteOff };
+        self.widgets.push(Widget { rect: mute, hit: Hit::Mute, kind: Kind::IconButton { icon, marked: video.mute } });
+        self.separator(6, 5);
+    }
 }
 
 pub fn panel_width_limits(window_width: u32, scale: i32) -> (u32, u32) {
@@ -336,6 +413,9 @@ impl Layout {
         let origin_y = MARGIN * scale;
         let mut b = Builder { origin_x, origin_y, scale, width, y: 6, widgets: Vec::new(), labels: Vec::new() };
 
+        if let Some(video) = &values.video {
+            b.video(video);
+        }
         b.heading("General");
         b.y -= 1;
         let top = b.row(IconId::Options, "Options", BUTTON_ROW);
@@ -452,6 +532,9 @@ impl Layout {
             match label {
                 Label::Heading { text: heading, x, baseline } => {
                     text.draw(target, clip, *x, *baseline, heading, NORMAL * s, true, TEXT);
+                }
+                Label::Text { text: value, x, baseline, size } => {
+                    text.draw(target, clip, *x, *baseline, value, size * s, false, TEXT);
                 }
                 Label::Row { icon: id, text: name, row } => {
                     let icon_y = row.y0 + (row.height() - ICON_SIZE as i32 * s) / 2;
@@ -663,7 +746,7 @@ pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &st
     text_box(target, clip, text, x, y, &[(&notice, false, TEXT)], scale)
 }
 
-pub const SHORTCUTS: [(&str, &str); 17] = [
+pub const SHORTCUTS: [(&str, &str); 22] = [
     ("Right Arrow, D, W", "Next Image"),
     ("Left Arrow, A, S", "Previous Image"),
     ("+, Wheel Up", "Zoom In"),
@@ -678,6 +761,11 @@ pub const SHORTCUTS: [(&str, &str); 17] = [
     ("Space", "Pause, Continue"),
     (",", "Previous Frame"),
     (".", "Next Frame"),
+    ("Shift+Left Arrow", "Back 5 Seconds"),
+    ("Shift+Right Arrow", "Forward 5 Seconds"),
+    ("Up Arrow", "Volume Up"),
+    ("Down Arrow", "Volume Down"),
+    ("M", "Mute"),
     ("F11", "Fullscreen"),
     ("H", "Keyboard Shortcuts"),
     ("Escape", "Quit"),
@@ -840,6 +928,7 @@ mod tests {
 
     fn values() -> Values {
         Values {
+            video: None,
             always_on_top: false,
             slideshow: false,
             shuffle: false,
@@ -923,10 +1012,58 @@ mod tests {
         assert!(taller.panel.height() > layout.panel.height());
     }
 
+    fn video() -> VideoValues {
+        VideoValues { playing: true, time: 12.4, duration: Some(90.0), volume: 80, mute: false }
+    }
+
+    #[test]
+    fn the_video_section_comes_first_and_only_with_a_video() {
+        let image = Layout::new(&values(), 1920, 1);
+        assert!(image.widgets.iter().all(|widget| !matches!(widget.hit, Hit::Play | Hit::Pause | Hit::Mute | Hit::Slider(Slider::Position | Slider::Volume))));
+        let mut shown = values();
+        shown.video = Some(video());
+        let layout = Layout::new(&shown, 1920, 1);
+        let top = |hit: Hit| layout.widgets.iter().find(|widget| widget.hit == hit).map(|widget| widget.rect.y0).unwrap();
+        assert!(top(Hit::Pause) < top(Hit::Slider(Slider::Position)));
+        assert!(top(Hit::Slider(Slider::Position)) < top(Hit::Slider(Slider::Volume)));
+        assert_eq!(top(Hit::Slider(Slider::Volume)) + (BUTTON_ROW - BUTTON) / 2, top(Hit::Mute));
+        assert!(top(Hit::Mute) < top(Hit::Toggle(Toggle::AlwaysOnTop)));
+        let first = image.widgets.iter().find(|widget| widget.hit == Hit::Toggle(Toggle::AlwaysOnTop)).unwrap().rect.y0;
+        assert_eq!(layout.panel.height() - image.panel.height(), top(Hit::Toggle(Toggle::AlwaysOnTop)) - first);
+        shown.video = Some(VideoValues { playing: false, ..video() });
+        let paused = Layout::new(&shown, 1920, 1);
+        assert!(paused.widgets.iter().any(|widget| widget.hit == Hit::Play));
+    }
+
+    #[test]
+    fn the_time_fits_beside_the_button() {
+        for (time, duration) in [(12.0, Some(90.0)), (754.0, Some(2700.0)), (5000.0, Some(7300.0)), (12.0, None), (40000.0, Some(400000.0))] {
+            let mut shown = values();
+            shown.video = Some(VideoValues { time, duration, ..video() });
+            for width in [PANEL_WIDTH, 300] {
+                shown.panel_width = width;
+                let layout = Layout::new(&shown, 1920, 1);
+                let found = layout.labels.iter().find_map(|label| match label {
+                    Label::Text { text, x, size, .. } => Some((text.clone(), *x, *size)),
+                    _ => None,
+                });
+                let (text, x, size) = found.expect("no time");
+                assert!(x + text::width(&text, size) <= layout.panel.x1 - PAD_RIGHT, "{text} at width {width}");
+            }
+        }
+        assert_eq!(playback_time(12.4, Some(90.0)), ("0:12".to_string(), "1:30".to_string()));
+        assert_eq!(playback_time(12.4, Some(3600.0)), ("0:00:12".to_string(), "1:00:00".to_string()));
+        assert_eq!(playback_time(75.0, None), ("1:15".to_string(), String::new()));
+        assert_eq!(format_time(3725.0, false), "1:02:05");
+        assert_eq!(format_time(-3.0, false), "0:00");
+        assert_eq!(format_time(f64::NAN, false), "0:00");
+    }
+
     #[test]
     fn every_control_is_inside_the_panel_and_can_be_hit() {
         let mut shown = values();
         shown.picker = Some(Picker::new(5000));
+        shown.video = Some(video());
         for width in [PANEL_WIDTH, 300, 480] {
             shown.panel_width = width;
             for scale in [1, 2] {
@@ -947,6 +1084,7 @@ mod tests {
     fn widgets_do_not_overlap() {
         let mut shown = values();
         shown.picker = Some(Picker::new(5000));
+        shown.video = Some(video());
         let layout = Layout::new(&shown, 1920, 1);
         let solid: Vec<&Widget> = layout.widgets.iter().filter(|widget| !matches!(widget.kind, Kind::Frame)).collect();
         for (index, a) in solid.iter().enumerate() {
@@ -958,7 +1096,7 @@ mod tests {
 
     #[test]
     fn row_names_fit_before_the_controls() {
-        for name in ["Options", "Actions", "Sort By", "Window Title", "Brightness", "Contrast", "Effects", "Interval", "Transparency"] {
+        for name in ["Playback", "Position", "Volume", "Options", "Actions", "Sort By", "Window Title", "Brightness", "Contrast", "Effects", "Interval", "Transparency"] {
             assert!(NAME_X + text::width(name, NORMAL) <= CONTROL_X - 2, "{name}");
         }
     }
