@@ -44,6 +44,12 @@ PICKER_VALUE_Y = 434
 PICKER_DOWN_Y = 456
 PICKER_OK = (190, 482)
 DIALOG_COLUMNS = 57
+# The section Video at the top of the panel while a video is shown; it moves every row above down.
+VIDEO_ROWS = {"playback": 48, "position": 77, "volume": 106}
+VIDEO_SHIFT = 127
+VOLUME_SLIDER_END = CONTROL_X + 70
+MUTE_X = CONTROL_X + 70 + 6 + 10
+TIME_X = CONTROL_X + 20 + 6
 
 
 def parse(line):
@@ -58,11 +64,12 @@ def parse(line):
 class Viewer:
     def __init__(self, binary, arguments, display, config_home, width=1920, height=1080, timing=True, viewer_environment=None):
         """`viewer_environment` is set for the viewer only, not for xdotool and the screenshot tool."""
-        self.environment = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=config_home)
+        self.environment = dict(os.environ, DISPLAY=display, XDG_CONFIG_HOME=config_home, PIXELVIEW_AUDIO_OUTPUT="null")
         self.width = width
         self.height = height
         self.origin = (0, 0)
         self.events = []
+        self.lines = []
         self.steps = []
         self.started_ns = time.monotonic_ns()
         options = ["--timing"] if timing else []
@@ -77,6 +84,7 @@ class Viewer:
 
     def _read(self):
         for line in self.process.stderr:
+            self.lines.append(line)
             event = parse(line)
             if event:
                 self.events.append(event)
@@ -149,7 +157,7 @@ class Viewer:
 
     def window_id(self):
         found = subprocess.run(
-            ["xdotool", "search", "--onlyvisible", "--class", "pixelview"],
+            ["xdotool", "search", "--all", "--onlyvisible", "--pid", str(self.process.pid), "--class", "pixelview"],
             env=self.environment, check=True, capture_output=True, text=True, timeout=10,
         )
         return found.stdout.split()[0]
@@ -240,6 +248,20 @@ class Viewer:
         start = CONTROL_X + SLIDER_KNOB
         end = CONTENT_RIGHT - SLIDER_KNOB
         return self.at(round(start + (end - start) * position), ROWS[row])
+
+    def play_button(self):
+        return self.at(CONTROL_X + 10, VIDEO_ROWS["playback"])
+
+    def position_slider(self, position):
+        start, end = CONTROL_X + SLIDER_KNOB, CONTENT_RIGHT - SLIDER_KNOB
+        return self.at(round(start + (end - start) * position), VIDEO_ROWS["position"])
+
+    def volume_slider(self, position):
+        start, end = CONTROL_X + SLIDER_KNOB, VOLUME_SLIDER_END - SLIDER_KNOB
+        return self.at(round(start + (end - start) * position), VIDEO_ROWS["volume"])
+
+    def mute_button(self):
+        return self.at(MUTE_X, VIDEO_ROWS["volume"])
 
     def open_panel(self):
         self.move("show settings panel", self.origin[0] + self.width - 5, self.origin[1] + 5)
