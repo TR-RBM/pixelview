@@ -44,8 +44,18 @@ pub fn has_supported_extension(path: &Path) -> bool {
     extension_in(path, &EXTENSIONS) || is_video(path)
 }
 
+/// refid: 337
 pub fn is_video(path: &Path) -> bool {
+    if extension_in(path, &["ts"]) {
+        return starts_as_transport_stream(path);
+    }
     extension_in(path, &VIDEO_EXTENSIONS)
+}
+
+fn starts_as_transport_stream(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 189];
+    File::open(path).and_then(|mut file| file.read_exact(&mut head)).is_ok() && head[0] == 0x47 && head[188] == 0x47
 }
 
 #[derive(Clone, Copy)]
@@ -341,6 +351,30 @@ mod tests {
                 assert_eq!(natural_cmp(x, y) == Ordering::Equal, x == y);
             }
         }
+    }
+
+    #[test]
+    fn only_a_transport_stream_is_a_ts_video() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/pixelview-ts-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = folder.join("app.ts");
+        std::fs::write(&script, "export const answer: number = 42;\n".repeat(20)).unwrap();
+        let mut packets = vec![0u8; 188 * 3];
+        for packet in packets.chunks_mut(188) {
+            packet[0] = 0x47;
+        }
+        let stream = folder.join("film.TS");
+        std::fs::write(&stream, &packets).unwrap();
+        let short = folder.join("short.ts");
+        std::fs::write(&short, [0x47]).unwrap();
+        assert!(is_video(&stream));
+        assert!(!is_video(&script));
+        assert!(!is_video(&short));
+        assert!(!is_video(&folder.join("missing.ts")));
+        let mut listed: Vec<String> = list_folder(&folder).into_iter().map(|entry| entry.name).collect();
+        listed.sort();
+        assert_eq!(listed, ["film.TS"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

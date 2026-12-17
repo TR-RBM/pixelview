@@ -41,6 +41,8 @@ pub struct Stats {
 pub enum Event {
     Frame { slot: usize, width: u32, height: u32, stride: usize, time: f64 },
     VideoSize { width: u32, height: u32 },
+    /// refid: 344
+    Rotation(u32),
     Duration(f64),
     /// refid: 184
     Position(f64),
@@ -134,6 +136,7 @@ impl Event {
         match self {
             Event::Frame { slot, width, height, stride, time } => format!("frame {slot} {width} {height} {stride} {time}\n"),
             Event::VideoSize { width, height } => format!("video_size {width} {height}\n"),
+            Event::Rotation(degrees) => format!("rotation {degrees}\n"),
             Event::Duration(seconds) => format!("duration {seconds}\n"),
             Event::Position(seconds) => format!("position {seconds}\n"),
             Event::Paused(paused) => format!("paused {}\n", flag(*paused)),
@@ -174,6 +177,7 @@ impl Event {
                 time: parse_time(time)?,
             },
             ["video_size", width, height] => Event::VideoSize { width: parse_side(width)?, height: parse_side(height)? },
+            ["rotation", degrees] => Event::Rotation(degrees.parse().ok().filter(|degrees| [0, 90, 180, 270].contains(degrees))?),
             ["duration", seconds] => Event::Duration(seconds.parse().ok().filter(|seconds: &f64| seconds.is_finite() && *seconds >= 0.0)?),
             ["position", seconds] => Event::Position(parse_time(seconds)?),
             ["paused", paused] => Event::Paused(parse_flag(paused)?),
@@ -225,6 +229,7 @@ mod tests {
         let events = [
             Event::Frame { slot: 1, width: 1920, height: 1080, stride: 7680, time: 0.0333333 },
             Event::VideoSize { width: 3840, height: 2160 },
+            Event::Rotation(270),
             Event::Duration(10.0),
             Event::Position(4.9666),
             Event::Paused(true),
@@ -238,6 +243,8 @@ mod tests {
         assert_eq!(Event::parse(&Event::Error("two\nlines".into()).line()), Some(Event::Error("two lines".into())));
         assert!(Event::Error("é".repeat(5000)).line().len() <= MAX_LINE);
         assert_eq!(Event::parse("frame 1 2"), None);
+        assert_eq!(Event::parse("rotation 45"), None);
+        assert_eq!(Event::parse("rotation -90"), None);
     }
 
     #[test]

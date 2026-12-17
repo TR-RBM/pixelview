@@ -152,12 +152,13 @@ impl Image {
     }
 
     fn from_video(path: PathBuf, video: Playback) -> Image {
+        let orient = video_orient(video.rotation());
         Image {
             path,
             frames: Vec::new(),
             video: Some(video),
-            file_orient: Orient::NORMAL,
-            orient: Orient::NORMAL,
+            file_orient: orient,
+            orient,
             adjust: Adjust::default(),
             tone: Tone::new(Adjust::default()),
             current: 0,
@@ -222,6 +223,16 @@ struct Starting {
     path: PathBuf,
     playback: Playback,
     since: Instant,
+    /// refid: 326
+    view: Option<View>,
+}
+
+/// refid: 327
+struct Resume {
+    path: PathBuf,
+    time: f64,
+    paused: bool,
+    view: View,
 }
 
 struct Slideshow {
@@ -273,6 +284,7 @@ pub struct App {
     listing: bool,
     trashing: bool,
     trashed: Vec<PathBuf>,
+    resume: Option<Resume>,
     slideshow: Option<Slideshow>,
     report_image: bool,
 
@@ -325,6 +337,7 @@ impl App {
             listing: false,
             trashing: false,
             trashed: Vec::new(),
+            resume: None,
             slideshow: None,
             report_image: false,
             pointer: None,
@@ -400,10 +413,21 @@ impl App {
                 let _ = waker.send_event(());
             }
         });
-        match Playback::start(path, &self.config.sound, wake) {
+        let resume = self.resume.take().filter(|resume| resume.path == path);
+        let slideshow_paused = self.slideshow.as_ref().is_some_and(|slideshow| slideshow.paused_after.is_some());
+        let started = Playback::start(path, &self.config.sound, wake).and_then(|mut playback| {
+            match &resume {
+                Some(resume) => playback.resume(resume.time, resume.paused || slideshow_paused)?,
+                None if slideshow_paused => playback.pause()?,
+                None => {}
+            }
+            Ok(playback)
+        });
+        match started {
             Ok(playback) => {
                 self.pending_path = Some(path.to_path_buf());
-                self.starting = Some(Starting { path: path.to_path_buf(), playback, since: Instant::now() });
+                let view = resume.map(|resume| resume.view);
+                self.starting = Some(Starting { path: path.to_path_buf(), playback, since: Instant::now(), view });
             }
             Err(error) => {
                 self.pending_path = None;
@@ -702,6 +726,9 @@ impl App {
         slideshow.shown_at = Instant::now();
         if Some(&path) != self.current_path().as_ref() {
             self.open(&path, false);
+        } else if self.video().is_some_and(Playback::ended) {
+            // refid: 328
+            self.video_command(Playback::play);
         }
     }
 
@@ -842,7 +869,8 @@ impl App {
     }
 
     fn save(&mut self) {
-        if self.video().is_some() {
+        // refid: 329
+        if self.image().is_some_and(|image| image.video.is_some() || loader::is_video(&image.path)) {
             return self.notify("Save not supported: video".into());
         }
         let Some(image) = self.image() else { return };
@@ -861,19 +889,29 @@ impl App {
         }
         let Some(path) = self.image().map(|image| image.path.clone()) else { return };
         let mut helper = None;
-        if let Some(image) = self.image_mut().filter(|image| image.video.is_some()) {
+        if self.video().is_some() {
             if !trash::available() {
                 return self.notify(format!("Not moved to trash: {}", trash::NOT_INSTALLED));
             }
+            let view = self.view;
+            let slideshow_paused = self.slideshow.as_ref().is_some_and(|slideshow| slideshow.paused_after.is_some());
+            let Some(image) = self.image_mut() else { return };
             // refid: 294
-            if let Some(video) = image.video.take() {
-                helper = Some(video.pid());
-                image.frames = video.still().into_iter().collect();
-                if image.frames.is_empty() {
-                    image.video = Some(video);
-                    return;
-                }
-            }
+            let Some(video) = image.video.take() else { return };
+            let (Some(still), Some((_, factor))) = (video.still(), video.picture()) else {
+                image.video = Some(video);
+                return;
+            };
+            helper = Some(video.pid());
+            // refid: 330
+            let still_view = frame_view(view, factor, (still.width, still.height));
+            image.frames = vec![still];
+            image.current = 0;
+            let paused = !video.playing() || slideshow_paused;
+            let time = if video.ended() { video.duration().unwrap_or(video.time()) } else { video.time() };
+            self.resume = Some(Resume { path: path.clone(), time, paused, view });
+            self.view = still_view;
+            self.redraw_all = true;
         }
         self.trashing = true;
         let outbox = self.outbox.clone();
@@ -981,7 +1019,8 @@ impl App {
         match hit {
             Hit::Toggle(toggle) => self.toggle(toggle),
             Hit::Action(action) => self.act(action),
-            Hit::Play | Hit::Pause => self.toggle_pause(),
+            Hit::Play => self.play_video(),
+            Hit::Pause => self.pause_video(),
             Hit::Mute => {
                 self.toggle_mute();
             }
@@ -1235,6 +1274,25 @@ impl App {
         }
     }
 
+    /// refid: 331
+    fn play_video(&mut self) {
+        if self.slideshow.as_ref().is_some_and(|slideshow| slideshow.paused_after.is_some()) {
+            self.toggle_pause();
+        }
+        if self.video().is_some_and(|video| !video.playing()) {
+            self.video_command(Playback::play);
+        }
+    }
+
+    /// refid: 332
+    fn pause_video(&mut self) {
+        if self.slideshow.as_ref().is_some_and(|slideshow| slideshow.paused_after.is_none()) {
+            self.toggle_pause();
+        } else {
+            self.video_command(Playback::pause);
+        }
+    }
+
     fn step_frame(&mut self, offset: isize) {
         if self.video_command(|video| video.step(offset > 0)) {
             return;
@@ -1455,13 +1513,17 @@ impl App {
                 Message::Trashed { path, result } => {
                     self.trashing = false;
                     match result {
-                        Ok(()) => self.trashed(path),
+                        Ok(()) => {
+                            self.resume = None;
+                            self.trashed(path);
+                        }
                         Err(reason) => {
                             self.notify(format!("Not moved to trash: {reason}"));
                             let stopped = self.image().is_some_and(|image| image.path == path && image.video.is_none());
                             if stopped && loader::is_video(&path) && self.pending_path.is_none() {
                                 self.open(&path, false);
                             }
+                            self.resume = None;
                         }
                     }
                 }
@@ -1492,17 +1554,29 @@ impl App {
                 self.pending_path = None;
                 self.video_frame_new = true;
                 self.install(Image::from_video(starting.path, starting.playback));
+                if let Some(view) = starting.view.filter(|_| self.zoomed) {
+                    self.view = view;
+                }
             }
         }
-        let Some(video) = self.video_mut() else { return };
-        match video.poll() {
+        let Some(image) = self.image_mut() else { return };
+        let Some(video) = image.video.as_mut() else { return };
+        let polled = video.poll();
+        let orient = video_orient(video.rotation());
+        if image.file_orient != orient {
+            image.file_orient = orient;
+            image.orient = orient;
+        }
+        match polled {
             Ok(update) => {
                 if update.frame {
                     self.video_frame_new = true;
                     self.redraw_all = true;
                 }
-                if update.size && !self.zoomed {
-                    self.place_image();
+                if update.size {
+                    if !self.zoomed {
+                        self.place_image();
+                    }
                     self.redraw_all = true;
                 }
                 if update.state {
@@ -1663,7 +1737,10 @@ impl App {
         let mut target = Target { pixels: &mut buffer, width: width as usize, height: height as usize };
         let scene = match &self.content {
             Content::Image(image) => match &image.video {
-                Some(video) => video.picture().map(|(picture, factor)| Scene { picture, orient: image.orient, view: frame_view(self.view, factor), tone: &image.tone }),
+                Some(video) => video.picture().map(|(picture, factor)| {
+                    let view = frame_view(self.view, factor, (picture.width, picture.height));
+                    Scene { picture, orient: image.orient, view, tone: &image.tone }
+                }),
                 None => Some(Scene { picture: Picture::of(&image.frames[image.current]), orient: image.orient, view: self.view, tone: &image.tone }),
             },
             _ => None,
@@ -1746,9 +1823,15 @@ impl App {
 }
 
 /// refid: 298
-fn frame_view(view: View, factor: f64) -> View {
+fn frame_view(view: View, factor: f64, frame: (u32, u32)) -> View {
     let scale = view.scale * factor;
-    View { scale: if (scale - 1.0).abs() < 1e-9 { 1.0 } else { scale }, ..view }
+    let off_by = (scale - 1.0).abs() * f64::from(frame.0.max(frame.1));
+    View { scale: if off_by < 1.0 { 1.0 } else { scale }, ..view }
+}
+
+/// refid: 333
+fn video_orient(degrees: u32) -> Orient {
+    (0..degrees / 90).fold(Orient::NORMAL, |orient, _| orient.rotated_cw())
 }
 
 /// refid: 299
@@ -1886,5 +1969,30 @@ impl ApplicationHandler for App {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         });
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+
+    /// refid: 334
+    #[test]
+    fn a_fitted_frame_is_drawn_at_scale_one() {
+        let cases = [((1920, 1080), (1920, 1080)), ((1080, 1920), (1920, 1080)), ((1920, 1080), (1920, 1000)), ((3840, 2160), (1600, 1000))];
+        let turned = [((1920, 1080), (1920, 1080)), ((3840, 2160), (1920, 1000))];
+        let mut failed = Vec::new();
+        for (native, window, rotation) in cases.into_iter().map(|(native, window)| (native, window, 0)).chain(turned.into_iter().map(|(native, window)| (native, window, 90))) {
+            let (shown_w, shown_h) = if rotation == 90 { (native.1, native.0) } else { native };
+            let view = View::fit(shown_w, shown_h, window.0, window.1);
+            let frame = crate::playback::frame_size(native, view.scale);
+            let factor = f64::from(native.0) / f64::from(frame.0);
+            let scale = frame_view(view, factor, frame).scale;
+            eprintln!("video {native:?} window {window:?}: frame {frame:?}, frame view scale {scale}");
+            if scale != 1.0 {
+                failed.push((native, window, scale));
+            }
+        }
+        assert!(failed.is_empty(), "averaged instead of copied: {failed:?}");
     }
 }

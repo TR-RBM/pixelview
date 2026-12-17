@@ -138,8 +138,10 @@
 ## refid: 298
 
 ```text
-/// The view of a video frame that stands for `factor` video pixels per frame pixel. A factor that
-/// makes the frame fill its place one to one is snapped to 1, so that the frame is copied, not averaged.
+/// The view of a video frame that stands for `factor` video pixels per frame pixel. A scale that
+/// shows the frame less than one pixel larger or smaller than its own size is snapped to 1, so that
+/// the frame is copied, not averaged. The frame's size is rounded to whole pixels, so the scale of a
+/// fitted frame is near 1 but rarely exactly 1 (0.99918 for a 1080x1920 video in 1920x1080).
 ```
 
 ## refid: 299
@@ -147,5 +149,62 @@
 ```text
 /// Waits until the process `pid` has ended and was reaped, at most a little longer than the video
 /// client gives a helper before it kills it.
+```
+
+## refid: 326
+
+```text
+/// The view to take back once the video shows, for a video that comes back after a failed trash.
+```
+
+## refid: 327
+
+```text
+/// Where a video stood when it was stopped to be moved to the trash, to go on from there if the trash fails.
+```
+
+## refid: 328
+
+```text
+// A slideshow of one video with Repeat on plays it again.
+```
+
+## refid: 329
+
+```text
+// The still shown while a video goes to the trash has no video, but its file is one.
+```
+
+## refid: 330
+
+```text
+// The still has the size the frame had, not the video's, so it gets the frame's view.
+```
+
+## refid: 331
+
+```text
+/// The button Play: goes on with a paused slideshow, and plays the video also where Space would
+    /// leave it, at its end or paused within a running slideshow.
+```
+
+## refid: 332
+
+```text
+/// The button Pause: pauses a running slideshow with its video, as Space does, or else the video.
+```
+
+## refid: 333
+
+```text
+/// The orientation that shows a video's stored picture turned `degrees` clockwise; R and Shift+R
+/// turn on from it as from an image's EXIF orientation.
+```
+
+## refid: 334
+
+```text
+/// A fitted video, also one whose height binds or that is turned, is drawn from a frame of its
+    /// shown size at scale 1, so that the frame is copied, not averaged.
 ```
 

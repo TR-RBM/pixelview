@@ -130,6 +130,7 @@ impl Drop for Frame {
 pub enum Event {
     Frame(Frame),
     VideoSize { width: u32, height: u32 },
+    Rotation(u32),
     Duration(f64),
     Position(f64),
     Paused(bool),
@@ -430,6 +431,7 @@ impl Video {
                 }
             },
             protocol::Event::VideoSize { width, height } => Event::VideoSize { width, height },
+            protocol::Event::Rotation(degrees) => Event::Rotation(degrees),
             protocol::Event::Duration(seconds) => Event::Duration(seconds),
             protocol::Event::Position(seconds) => Event::Position(seconds),
             protocol::Event::Paused(paused) => Event::Paused(paused),

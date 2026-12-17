@@ -747,8 +747,8 @@ pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &st
 }
 
 pub const SHORTCUTS: [(&str, &str); 22] = [
-    ("Right Arrow, D, W", "Next Image"),
-    ("Left Arrow, A, S", "Previous Image"),
+    ("Right Arrow, D, W", "Next File"),
+    ("Left Arrow, A, S", "Previous File"),
     ("+, Wheel Up", "Zoom In"),
     ("-, Wheel Down", "Zoom Out"),
     ("Drag", "Move Image"),

@@ -104,8 +104,7 @@ impl Default for Slideshow {
     }
 }
 
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct Sound {
     pub volume: u32,
     pub mute: bool,
@@ -114,6 +113,17 @@ pub struct Sound {
 impl Default for Sound {
     fn default() -> Self {
         Sound { volume: VOLUME_MAX, mute: false }
+    }
+}
+
+/// refid: 336
+impl<'de> Deserialize<'de> for Sound {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Sound, D::Error> {
+        let value = toml::Value::deserialize(deserializer)?;
+        let default = Sound::default();
+        let volume = value.get("volume").and_then(toml::Value::as_integer).and_then(|volume| u32::try_from(volume).ok());
+        let mute = value.get("mute").and_then(toml::Value::as_bool);
+        Ok(Sound { volume: volume.map_or(default.volume, |volume| volume.min(VOLUME_MAX)), mute: mute.unwrap_or(default.mute) })
     }
 }
 
@@ -196,6 +206,23 @@ mod tests {
         config.sound = Sound { volume: 35, mute: true };
         let content = toml::to_string(&config).unwrap();
         assert_eq!(toml::from_str::<Config>(&content).unwrap(), config);
+    }
+
+    #[test]
+    fn a_wrong_sound_value_falls_back_by_itself() {
+        for sound in ["volume = -1", "volume = \"loud\"", "volume = 1.5", "volume = 4294967296", "mute = 3", "volume = []"] {
+            let text = format!("sort_by = \"size\"\n[slideshow]\ninterval_ms = 7000\n[sound]\n{sound}\n");
+            let config: Config = toml::from_str(&text).unwrap_or_else(|error| panic!("{sound}: {error}"));
+            assert_eq!(config.sort_by, SortBy::Size, "{sound}");
+            assert_eq!(config.slideshow.interval_ms, 7000, "{sound}");
+            assert_eq!(config.sound, Sound::default(), "{sound}");
+        }
+        let config: Config = toml::from_str("sort_by = \"size\"\nsound = 5\n").unwrap();
+        assert_eq!((config.sort_by, config.sound), (SortBy::Size, Sound::default()));
+        let config: Config = toml::from_str("[sound]\nvolume = 40\nmute = \"yes\"\n").unwrap();
+        assert_eq!(config.sound, Sound { volume: 40, mute: false });
+        let config: Config = toml::from_str("[sound]\nvolume = 150\nmute = true\n").unwrap();
+        assert_eq!(config.sound, Sound { volume: 100, mute: true });
     }
 
     #[test]

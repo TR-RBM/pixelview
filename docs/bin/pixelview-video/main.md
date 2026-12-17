@@ -149,3 +149,9 @@
 // Play the one file given: no playlist entries, references, directories or files beside it.
 ```
 
+## refid: 335
+
+```text
+// libmpv's software rendering leaves the picture as stored; the viewer turns it.
+```
+

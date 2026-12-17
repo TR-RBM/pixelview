@@ -35,3 +35,10 @@
 /// Orders names as file managers do: without regard to case, and digit runs by their number.
 ```
 
+## refid: 337
+
+```text
+/// Whether `path` names a video. A .ts file is also a TypeScript source, so it counts only if it
+/// starts as an MPEG transport stream: packets of 188 bytes, each starting with the sync byte 0x47.
+```
+

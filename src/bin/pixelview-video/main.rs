@@ -367,6 +367,7 @@ const OBSERVE_HEIGHT: u64 = 3;
 const OBSERVE_PAUSE: u64 = 4;
 const OBSERVE_END: u64 = 5;
 const OBSERVE_TIME: u64 = 6;
+const OBSERVE_ROTATE: u64 = 7;
 
 /// refid: 241
 const NO_PICTURE_LIMIT: f64 = 3.0;
@@ -383,6 +384,7 @@ fn video_size(player: Player) -> Option<(u32, u32)> {
 
 fn event_loop(player: Player, shared: &Shared, render: &Sender<RenderMessage>) {
     let mut size = None;
+    let mut rotation = 0;
     let mut restarted_at = 0.0;
     loop {
         let event = unsafe { &*(player.api.mpv_wait_event)(player.handle, -1.0) };
@@ -420,6 +422,15 @@ fn event_loop(player: Player, shared: &Shared, render: &Sender<RenderMessage>) {
                             size = now;
                             let (width, height) = now.unwrap_or_default();
                             emit(&Event::VideoSize { width, height });
+                        }
+                    }
+                    // refid: 335
+                    OBSERVE_ROTATE => {
+                        let degrees = unsafe { *(property.data as *const i64) }.rem_euclid(360);
+                        let now = if degrees % 90 == 0 { degrees as u32 } else { 0 };
+                        if now != rotation {
+                            rotation = now;
+                            emit(&Event::Rotation(rotation));
                         }
                     }
                     OBSERVE_PAUSE => {
@@ -526,6 +537,7 @@ fn main() {
     player.observe(OBSERVE_PAUSE, "pause", mpv::FORMAT_FLAG);
     player.observe(OBSERVE_END, "eof-reached", mpv::FORMAT_FLAG);
     player.observe(OBSERVE_TIME, "time-pos", mpv::FORMAT_DOUBLE);
+    player.observe(OBSERVE_ROTATE, "video-params/rotate", mpv::FORMAT_INT64);
     player.command(&["loadfile", &arguments.file.to_string_lossy()]);
 
     let shared = Arc::new(Shared { time: Mutex::new(FrameTime { seconds: 0.0, changes: 0, seeking: false }), time_changed: Condvar::new(), quit: AtomicBool::new(false), pictured: AtomicBool::new(false) });

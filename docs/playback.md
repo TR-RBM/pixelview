@@ -106,3 +106,44 @@
     /// plays; after a seek there while paused it sends nothing, and playing on does nothing.
 ```
 
+## refid: 338
+
+```text
+/// How close a frame or a position must come to a seek's target to show that the seek is done. The
+/// seeks of the viewer are exact and their steps are 5 s, so any frame within this belongs to the
+/// last seek.
+```
+
+## refid: 339
+
+```text
+/// The position the last seek asked for, until a frame of it comes; the next seek starts from
+    /// there, not from the frame shown.
+```
+
+## refid: 340
+
+```text
+/// Where to go once the first frame comes, and whether to stay paused there.
+```
+
+## refid: 341
+
+```text
+/// Holds the video paused from its start, before any sound, and goes to `time` when the first
+    /// frame comes; it plays from there unless `paused`.
+```
+
+## refid: 342
+
+```text
+/// Degrees clockwise the stored picture is to be turned for showing.
+```
+
+## refid: 343
+
+```text
+/// Seeks from the target of a seek still on its way, so that several presses before a frame
+    /// comes add up, as they do in mpv.
+```
+

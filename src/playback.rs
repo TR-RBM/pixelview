@@ -28,14 +28,18 @@ pub enum Shown {
 }
 
 impl Shown {
-    fn scale(self, native: (u32, u32)) -> f64 {
+    fn scale(self, native: (u32, u32), rotation: u32) -> f64 {
+        let (across, down) = if rotation % 180 == 90 { (native.1, native.0) } else { native };
         match self {
             Shown::Fit(0, _) | Shown::Fit(_, 0) => 1.0,
-            Shown::Fit(width, height) => (f64::from(width) / f64::from(native.0.max(1))).min(f64::from(height) / f64::from(native.1.max(1))),
+            Shown::Fit(width, height) => (f64::from(width) / f64::from(across.max(1))).min(f64::from(height) / f64::from(down.max(1))),
             Shown::Scale(scale) => scale,
         }
     }
 }
+
+/// refid: 338
+const TARGET_REACHED: f64 = 0.5;
 
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct Update {
@@ -48,11 +52,16 @@ pub struct Playback {
     video: Video,
     frame: Option<video::Frame>,
     native: Option<(u32, u32)>,
+    rotation: u32,
     shown: Shown,
     wanted: Vec<(u32, u32)>,
     duration: Option<f64>,
     paused: bool,
     ended: bool,
+    /// refid: 339
+    target: Option<f64>,
+    /// refid: 340
+    resume: Option<(f64, bool)>,
     failure: Option<Error>,
 }
 
@@ -81,13 +90,23 @@ impl Playback {
             video,
             frame: None,
             native: None,
+            rotation: 0,
             shown: Shown::Fit(0, 0),
             wanted: Vec::new(),
             duration: None,
             paused: false,
             ended: false,
+            target: None,
+            resume: None,
             failure: None,
         })
+    }
+
+    /// refid: 341
+    pub fn resume(&mut self, time: f64, paused: bool) -> Result<(), Error> {
+        self.pause()?;
+        self.resume = Some((time, paused));
+        Ok(())
     }
 
     pub fn pid(&self) -> u32 {
@@ -112,14 +131,35 @@ impl Playback {
             };
             match event {
                 Event::Frame(frame) => {
-                    if self.wanted.contains(&(frame.width, frame.height)) {
-                        self.frame = Some(frame);
-                        update.frame = true;
+                    if !self.wanted.contains(&(frame.width, frame.height)) {
+                        continue;
                     }
+                    if let Some((time, paused)) = self.resume.take() {
+                        if (frame.time - time).abs() > 0.5 / 30.0 {
+                            self.seek_to(time)?;
+                            if !paused {
+                                self.play()?;
+                            }
+                            continue;
+                        }
+                        if !paused {
+                            self.play()?;
+                        }
+                    }
+                    if self.target.is_some_and(|target| (frame.time - target).abs() < TARGET_REACHED) {
+                        self.target = None;
+                    }
+                    self.frame = Some(frame);
+                    update.frame = true;
                 }
                 Event::VideoSize { width, height } => {
                     self.native = Some((width, height));
                     self.wanted.clear();
+                    update.size = true;
+                    self.ask_size()?;
+                }
+                Event::Rotation(degrees) => {
+                    self.rotation = degrees;
                     update.size = true;
                     self.ask_size()?;
                 }
@@ -133,6 +173,7 @@ impl Playback {
                     update.state = true;
                 }
                 Event::EndOfFile => {
+                    self.target = None;
                     self.ended = true;
                     self.paused = true;
                     update.state = true;
@@ -153,7 +194,7 @@ impl Playback {
 
     fn ask_size(&mut self) -> Result<(), Error> {
         let Some(native) = self.native else { return Ok(()) };
-        let size = frame_size(native, self.shown.scale(native));
+        let size = frame_size(native, self.shown.scale(native, self.rotation));
         if self.wanted.last() == Some(&size) {
             return Ok(());
         }
@@ -176,6 +217,11 @@ impl Playback {
     /// refid: 310
     pub fn size(&self) -> Option<(u32, u32)> {
         self.native
+    }
+
+    /// refid: 342
+    pub fn rotation(&self) -> u32 {
+        self.rotation
     }
 
     pub fn has_frame(&self) -> bool {
@@ -225,8 +271,7 @@ impl Playback {
     /// refid: 315
     pub fn play(&mut self) -> Result<(), Error> {
         if self.ended {
-            self.command(|video| video.seek(0.0, Seek::Absolute))?;
-            self.ended = false;
+            self.seek_to(0.0)?;
         }
         self.command(Video::play)?;
         self.paused = false;
@@ -250,25 +295,23 @@ impl Playback {
             self.command(Video::step_back)?;
             self.ended = false;
         }
+        self.target = None;
         self.paused = true;
         Ok(())
     }
 
+    /// refid: 343
     pub fn seek_by(&mut self, seconds: f64) -> Result<(), Error> {
-        self.command(|video| video.seek(seconds, Seek::Relative))?;
-        self.sought(self.time() + seconds);
-        Ok(())
-    }
-
-    pub fn seek_to(&mut self, seconds: f64) -> Result<(), Error> {
-        self.command(|video| video.seek(seconds.max(0.0), Seek::Absolute))?;
-        self.sought(seconds);
-        Ok(())
+        self.seek_to(self.target.unwrap_or_else(|| self.time()) + seconds)
     }
 
     /// refid: 316
-    fn sought(&mut self, target: f64) {
+    pub fn seek_to(&mut self, seconds: f64) -> Result<(), Error> {
+        let target = seconds.clamp(0.0, self.duration.unwrap_or(f64::INFINITY));
+        self.command(|video| video.seek(target, Seek::Absolute))?;
+        self.target = Some(target);
         self.ended = self.duration.is_some_and(|duration| target >= duration);
+        Ok(())
     }
 
     pub fn set_volume(&mut self, volume: u32) -> Result<(), Error> {
@@ -295,8 +338,11 @@ mod tests {
         assert_eq!(frame_size((1920, 1080), 0.0001), (1, 1));
         assert_eq!(frame_size((1920, 1080), f64::NAN), (1920, 1080));
         assert_eq!(frame_size((0, 0), 1.0), (1, 1));
-        assert_eq!(Shown::Fit(960, 1080).scale((1920, 1080)), 0.5);
-        assert_eq!(Shown::Fit(0, 0).scale((1920, 1080)), 1.0);
-        assert_eq!(Shown::Scale(0.25).scale((1920, 1080)), 0.25);
+        assert_eq!(Shown::Fit(960, 1080).scale((1920, 1080), 0), 0.5);
+        assert_eq!(Shown::Fit(0, 0).scale((1920, 1080), 0), 1.0);
+        assert_eq!(Shown::Scale(0.25).scale((1920, 1080), 0), 0.25);
+        assert_eq!(Shown::Fit(1920, 1080).scale((640, 360), 180), 3.0);
+        assert_eq!(Shown::Fit(1920, 1080).scale((640, 360), 90), 1080.0 / 640.0);
+        assert_eq!(Shown::Fit(1920, 1080).scale((1920, 1080), 270), 0.5625);
     }
 }

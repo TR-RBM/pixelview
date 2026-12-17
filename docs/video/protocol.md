@@ -73,3 +73,9 @@
 /// for files whose first timestamp is negative.
 ```
 
+## refid: 344
+
+```text
+/// Degrees clockwise the stored picture is turned to be shown: 0, 90, 180 or 270.
+```
+
