@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 
 use super::{Error, Event, Options, Seek, Video};
 
+mod robust;
+
 const THUMB_WIDTH: usize = 480;
 const THUMB_HEIGHT: usize = 270;
 const THUMB_BYTES: usize = THUMB_WIDTH * THUMB_HEIGHT * 3;
@@ -567,13 +569,19 @@ fn missing_libmpv_gives_an_error() {
 #[test]
 #[ignore = "needs the helper"]
 fn missing_file_gives_an_error() {
-    let mut video = Video::start(Path::new("/nonexistent/video.mp4"), options(1920, 1080)).unwrap();
+    let error = Video::start(Path::new("/nonexistent/video.mp4"), options(1920, 1080)).err().unwrap();
+    println!("missing file: {error}");
+    assert!(matches!(error, Error::NotAFile(_)));
+    let empty = std::env::temp_dir().join(format!("pixelview-video-empty-{}.mp4", std::process::id()));
+    std::fs::write(&empty, b"").unwrap();
+    let mut video = Video::start(&empty, options(1920, 1080)).unwrap();
     let error = loop {
         if let Err(error) = video.next_event(Duration::from_secs(5)) {
             break error;
         }
     };
-    println!("missing file: {error}");
+    let _ = std::fs::remove_file(&empty);
+    println!("empty file: {error}");
     assert!(matches!(error, Error::Helper(_)));
 }
 

@@ -7,14 +7,17 @@ pub mod shm;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::c_int;
 use std::fmt;
-use std::io::{BufRead, BufReader, Write};
+use std::fs::File;
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::process::{Child, ChildStdout, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use protocol::{Seek, Stats};
@@ -30,6 +33,12 @@ const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 /// refid: 212
 const EXIT_WAIT: Duration = Duration::from_secs(1);
+
+/// refid: 273
+const EVENT_QUEUE: usize = 64;
+
+/// refid: 274
+const REQUESTED_SIZES: usize = 64;
 
 pub struct Options {
     pub width: u32,
@@ -67,10 +76,41 @@ impl Options {
     }
 }
 
+/// refid: 275
+#[derive(Debug)]
+struct Link {
+    commands: Mutex<Option<File>>,
+    held: Mutex<[bool; SLOTS]>,
+    /// refid: 276
+    stuck: AtomicBool,
+}
+
+impl Link {
+    /// refid: 277
+    fn send(&self, command: &protocol::Command) -> bool {
+        let mut commands = self.commands.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(pipe) = commands.as_mut() else { return false };
+        match pipe.write(command.line().as_bytes()) {
+            Ok(_) => true,
+            Err(error) => {
+                if error.kind() == ErrorKind::WouldBlock {
+                    self.stuck.store(true, Ordering::Relaxed);
+                }
+                false
+            }
+        }
+    }
+
+    fn release(&self, slot: usize) {
+        self.held.lock().unwrap_or_else(|poisoned| poisoned.into_inner())[slot] = false;
+        self.send(&protocol::Command::Release(slot));
+    }
+}
+
 /// refid: 219
 #[derive(Debug)]
 pub struct Frame {
-    owner: u64,
+    link: Arc<Link>,
     slot: usize,
     pub width: u32,
     pub height: u32,
@@ -78,6 +118,12 @@ pub struct Frame {
     pub stride: usize,
     /// refid: 221
     pub time: f64,
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        self.link.release(self.slot);
+    }
 }
 
 #[derive(Debug)]
@@ -94,12 +140,17 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
     HelperMissing(PathBuf),
+    NotAFile(PathBuf),
     Start(String),
     SharedMemory(String),
     SizeTooLarge { width: u32, height: u32, max_width: u32, max_height: u32 },
+    EmptySize { width: u32, height: u32 },
+    /// refid: 278
+    InvalidValue(String),
     /// refid: 222
     Helper(String),
     Ended(String),
+    NotResponding,
     Protocol(String),
 }
 
@@ -107,13 +158,17 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Error::HelperMissing(path) => write!(formatter, "The video player {} was not found", path.display()),
+            Error::NotAFile(path) => write!(formatter, "{} is not a video file", path.display()),
             Error::Start(reason) => write!(formatter, "The video player could not be started: {reason}"),
             Error::SharedMemory(reason) => write!(formatter, "Memory for video frames could not be set up: {reason}"),
             Error::SizeTooLarge { width, height, max_width, max_height } => {
                 write!(formatter, "Video size {width} x {height} is larger than the {max_width} x {max_height} set up")
             }
+            Error::EmptySize { width, height } => write!(formatter, "Video size {width} x {height} is empty"),
+            Error::InvalidValue(text) => formatter.write_str(text),
             Error::Helper(text) => formatter.write_str(text),
             Error::Ended(status) => write!(formatter, "The video player ended unexpectedly ({status})"),
+            Error::NotResponding => formatter.write_str("The video player stopped responding"),
             Error::Protocol(line) => write!(formatter, "The video player sent an unknown message: {line}"),
         }
     }
@@ -122,85 +177,174 @@ impl fmt::Display for Error {
 enum Message {
     Event(protocol::Event),
     Unknown(String),
-    Closed,
+    /// refid: 279
+    Closed(Option<String>),
 }
 
-static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
-
 pub struct Video {
-    owner: u64,
+    link: Arc<Link>,
     child: Option<Child>,
-    commands: ChildStdin,
     inbox: Receiver<Message>,
     mapping: Mapping,
     slot_bytes: usize,
     max_width: u32,
     max_height: u32,
+    requested: Vec<(u32, u32)>,
     failure: Option<Error>,
 }
 
-fn default_helper() -> PathBuf {
-    let program = std::env::current_exe().unwrap_or_default();
-    program.with_file_name(HELPER)
+fn default_helper() -> Result<PathBuf, Error> {
+    let program = std::env::current_exe().map_err(|error| Error::Start(format!("the path of pixelview is unknown: {error}")))?;
+    Ok(program.with_file_name(HELPER))
 }
 
-fn read_events(output: ChildStdout, sender: Sender<Message>, wake: Option<Box<dyn Fn() + Send>>) {
-    let mut lines = BufReader::new(output);
-    let mut line = String::new();
+#[repr(C)]
+struct SignalInfo {
+    number: c_int,
+    errno: c_int,
+    code: c_int,
+    padding: c_int,
+    pid: c_int,
+    uid: u32,
+    status: c_int,
+    rest: [u8; 100],
+}
+
+unsafe extern "C" {
+    fn waitid(kind: c_int, id: u32, info: *mut SignalInfo, options: c_int) -> c_int;
+}
+
+const P_PID: c_int = 1;
+const WNOHANG: c_int = 1;
+const WEXITED: c_int = 4;
+const WNOWAIT: c_int = 0x0100_0000;
+const CLD_EXITED: c_int = 1;
+
+/// refid: 280
+fn exit_status(pid: u32) -> Option<String> {
+    let start = Instant::now();
+    while start.elapsed() < EXIT_WAIT {
+        let mut info = SignalInfo { number: 0, errno: 0, code: 0, padding: 0, pid: 0, uid: 0, status: 0, rest: [0; 100] };
+        if unsafe { waitid(P_PID, pid, &mut info, WEXITED | WNOHANG | WNOWAIT) } < 0 {
+            return None;
+        }
+        if info.pid != 0 {
+            return Some(match info.code {
+                CLD_EXITED => format!("exit status {}", info.status),
+                _ => format!("killed by signal {}", info.status),
+            });
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    None
+}
+
+enum Line {
+    Text,
+    TooLong,
+    End,
+}
+
+/// refid: 281
+fn read_line(reader: &mut BufReader<ChildStdout>, line: &mut Vec<u8>) -> Line {
+    line.clear();
     loop {
-        line.clear();
-        let message = match lines.read_line(&mut line) {
-            Ok(0) | Err(_) => Message::Closed,
-            Ok(_) => match protocol::Event::parse(&line) {
-                Some(event) => Message::Event(event),
-                None => Message::Unknown(line.trim_end().to_string()),
-            },
+        let buffer = match reader.fill_buf() {
+            Ok([]) | Err(_) => return Line::End,
+            Ok(buffer) => buffer,
         };
-        let closed = matches!(message, Message::Closed);
+        let (taken, complete) = match buffer.iter().position(|&byte| byte == b'\n') {
+            Some(at) => (at, true),
+            None => (buffer.len(), false),
+        };
+        if line.len() + taken > protocol::MAX_LINE {
+            return Line::TooLong;
+        }
+        line.extend_from_slice(&buffer[..taken]);
+        reader.consume(taken + complete as usize);
+        if complete {
+            return Line::Text;
+        }
+    }
+}
+
+fn read_events(output: ChildStdout, pid: u32, sender: SyncSender<Message>, wake: Option<Box<dyn Fn() + Send>>) {
+    let mut reader = BufReader::with_capacity(protocol::MAX_LINE, output);
+    let mut line = Vec::with_capacity(256);
+    loop {
+        let message = match read_line(&mut reader, &mut line) {
+            Line::Text => match std::str::from_utf8(&line) {
+                Ok(text) => match protocol::Event::parse(text) {
+                    Some(event) => Message::Event(event),
+                    None => Message::Unknown(text.chars().take(200).collect()),
+                },
+                Err(_) => Message::Unknown("output that is not UTF-8".into()),
+            },
+            Line::TooLong => Message::Unknown(format!("a line longer than {} bytes", protocol::MAX_LINE)),
+            Line::End => Message::Closed(exit_status(pid)),
+        };
+        let last = !matches!(message, Message::Event(_));
         if sender.send(message).is_err() {
             return;
         }
         if let Some(wake) = &wake {
             wake();
         }
-        if closed {
+        if last {
             return;
         }
     }
 }
 
-fn wait_until(child: &mut Child, limit: Duration) -> Option<std::process::ExitStatus> {
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(2)),
-            _ => return None,
+/// refid: 282
+fn reap(mut child: Child, grace: Duration) {
+    let reaper = move || {
+        let start = Instant::now();
+        while start.elapsed() < grace {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-    }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let _ = std::thread::Builder::new().name("video reaper".into()).spawn(reaper);
 }
 
 impl Video {
     /// refid: 223
     pub fn start(path: &Path, options: Options) -> Result<Video, Error> {
-        let helper = options.helper.unwrap_or_else(default_helper);
+        let (max_width, max_height) = (options.max_width, options.max_height);
+        check_size(options.width, options.height, max_width, max_height)?;
+        let helper = match options.helper {
+            Some(helper) => helper,
+            None => default_helper()?,
+        };
+        // refid: 283
+        let helper = std::path::absolute(&helper).map_err(|_| Error::HelperMissing(helper.clone()))?;
         if !helper.is_file() {
             return Err(Error::HelperMissing(helper));
         }
-        let (max_width, max_height) = (options.max_width, options.max_height);
-        if options.width > max_width || options.height > max_height || options.width == 0 || options.height == 0 {
-            return Err(Error::SizeTooLarge { width: options.width, height: options.height, max_width, max_height });
+        // refid: 284
+        if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+            return Err(Error::NotAFile(path.to_path_buf()));
         }
-        let slot_bytes = protocol::slot_bytes(max_width, max_height);
-        let length = slot_bytes * SLOTS;
+        let too_large = || Error::SharedMemory(format!("frames of {max_width} x {max_height} do not fit in memory"));
+        let slot_bytes = protocol::slot_bytes(max_width, max_height).ok_or_else(too_large)?;
+        let length = slot_bytes.checked_mul(SLOTS).ok_or_else(too_large)?;
         let memory = shm::create(length).map_err(|error| Error::SharedMemory(error.to_string()))?;
         let mapping = Mapping::new(memory.as_raw_fd(), length, false).map_err(|error| Error::SharedMemory(error.to_string()))?;
+        let (command_input, command_output) = shm::command_pipe().map_err(|error| Error::Start(error.to_string()))?;
 
-        let fd = memory.as_raw_fd();
+        let memory_fd = memory.as_raw_fd();
+        let command_fd = command_input.as_raw_fd();
         let mut command = std::process::Command::new(&helper);
         command
             .arg("--shm-fd")
-            .arg(fd.to_string())
+            .arg(memory_fd.to_string())
+            .arg("--command-fd")
+            .arg(command_fd.to_string())
             .arg("--slots")
             .arg(SLOTS.to_string())
             .arg("--slot-bytes")
@@ -221,32 +365,38 @@ impl Video {
         }
         // refid: 224
         command.arg("--").arg(std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()));
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
-        unsafe { command.pre_exec(move || shm::keep_open_on_exec(fd)) };
-        let mut child = command.spawn().map_err(|error| Error::Start(error.to_string()))?;
-        drop(memory);
-
-        let (Some(commands), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::Start("no pipe to the video player".into()));
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        unsafe {
+            command.pre_exec(move || {
+                shm::keep_open_on_exec(memory_fd)?;
+                shm::keep_open_on_exec(command_fd)
+            })
         };
-        let (sender, inbox) = mpsc::channel();
+        let mut child = command.spawn().map_err(|error| Error::Start(format!("{}: {error}", helper.display())))?;
+        drop(memory);
+        drop(command_input);
+
+        let Some(output) = child.stdout.take() else {
+            reap(child, Duration::ZERO);
+            return Err(Error::Start("no pipe from the video player".into()));
+        };
+        let (sender, inbox) = mpsc::sync_channel(EVENT_QUEUE);
         let wake = options.wake;
-        if let Err(error) = std::thread::Builder::new().name("video events".into()).spawn(move || read_events(output, sender, wake)) {
-            let _ = child.kill();
-            let _ = child.wait();
+        let pid = child.id();
+        if let Err(error) = std::thread::Builder::new().name("video events".into()).spawn(move || read_events(output, pid, sender, wake)) {
+            reap(child, Duration::ZERO);
             return Err(Error::Start(error.to_string()));
         }
+        let link = Link { commands: Mutex::new(Some(File::from(command_output))), held: Mutex::new([false; SLOTS]), stuck: AtomicBool::new(false) };
         Ok(Video {
-            owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
+            link: Arc::new(link),
             child: Some(child),
-            commands,
             inbox,
             mapping,
             slot_bytes,
             max_width,
             max_height,
+            requested: vec![(options.width, options.height)],
             failure: None,
         })
     }
@@ -257,35 +407,28 @@ impl Video {
 
     /// refid: 225
     pub fn next_event(&mut self, timeout: Duration) -> Result<Option<Event>, Error> {
-        if let Some(failure) = &self.failure {
-            return Err(failure.clone());
-        }
+        self.check()?;
         let message = match self.inbox.recv_timeout(timeout) {
             Ok(message) => message,
             Err(RecvTimeoutError::Timeout) => return Ok(None),
-            Err(RecvTimeoutError::Disconnected) => Message::Closed,
+            Err(RecvTimeoutError::Disconnected) => Message::Closed(None),
         };
         let event = match message {
             Message::Event(event) => event,
             Message::Unknown(line) => return Err(self.fail(Error::Protocol(line))),
-            Message::Closed => {
-                let ended = Error::Ended(self.exit_status());
-                return Err(self.fail(ended));
+            Message::Closed(status) => {
+                let status = status.unwrap_or_else(|| "its output ended while it still ran".into());
+                return Err(self.fail(Error::Ended(status)));
             }
         };
         Ok(Some(match event {
-            protocol::Event::Frame { slot, width, height, stride, time } => {
-                let bytes = stride.checked_mul(height as usize);
-                let fits = slot < SLOTS
-                    && stride % protocol::PIXEL_BYTES == 0
-                    && width as usize * protocol::PIXEL_BYTES <= stride
-                    && bytes.is_some_and(|bytes| bytes <= self.slot_bytes);
-                if !fits {
+            protocol::Event::Frame { slot, width, height, stride, time } => match self.accept(slot, width, height, stride) {
+                true => Event::Frame(Frame { link: self.link.clone(), slot, width, height, stride: stride / protocol::PIXEL_BYTES, time }),
+                false => {
                     let line = protocol::Event::Frame { slot, width, height, stride, time }.line();
                     return Err(self.fail(Error::Protocol(line.trim_end().to_string())));
                 }
-                Event::Frame(Frame { owner: self.owner, slot, width, height, stride: stride / protocol::PIXEL_BYTES, time })
-            }
+            },
             protocol::Event::VideoSize { width, height } => Event::VideoSize { width, height },
             protocol::Event::Duration(seconds) => Event::Duration(seconds),
             protocol::Event::Position(seconds) => Event::Position(seconds),
@@ -296,9 +439,24 @@ impl Video {
         }))
     }
 
+    /// refid: 285
+    fn accept(&mut self, slot: usize, width: u32, height: u32, stride: usize) -> bool {
+        let Some(asked) = self.requested.iter().position(|&size| size == (width, height)) else { return false };
+        if slot >= SLOTS || stride != protocol::stride_bytes(width) || stride * height as usize > self.slot_bytes {
+            return false;
+        }
+        let mut held = self.link.held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if held[slot] {
+            return false;
+        }
+        held[slot] = true;
+        self.requested.drain(..asked);
+        true
+    }
+
     /// refid: 226
     pub fn pixels(&self, frame: &Frame) -> &[u32] {
-        assert_eq!(frame.owner, self.owner, "frame of another video");
+        assert!(Arc::ptr_eq(&frame.link, &self.link), "frame of another video");
         let start = frame.slot * self.slot_bytes;
         let length = frame.stride * frame.height as usize;
         unsafe { std::slice::from_raw_parts(self.mapping.as_ptr().add(start).cast::<u32>(), length) }
@@ -306,16 +464,21 @@ impl Video {
 
     /// refid: 227
     pub fn release(&mut self, frame: Frame) -> Result<(), Error> {
-        assert_eq!(frame.owner, self.owner, "frame of another video");
-        self.send(protocol::Command::Release(frame.slot))
+        assert!(Arc::ptr_eq(&frame.link, &self.link), "frame of another video");
+        drop(frame);
+        self.check()
     }
 
     pub fn set_size(&mut self, width: u32, height: u32) -> Result<(), Error> {
-        let (max_width, max_height) = (self.max_width, self.max_height);
-        if width > max_width || height > max_height || width == 0 || height == 0 {
-            return Err(Error::SizeTooLarge { width, height, max_width, max_height });
+        check_size(width, height, self.max_width, self.max_height)?;
+        self.send(protocol::Command::Size { width, height })?;
+        if self.requested.last() != Some(&(width, height)) {
+            if self.requested.len() == REQUESTED_SIZES {
+                self.requested.remove(0);
+            }
+            self.requested.push((width, height));
         }
-        self.send(protocol::Command::Size { width, height })
+        Ok(())
     }
 
     pub fn play(&mut self) -> Result<(), Error> {
@@ -328,6 +491,9 @@ impl Video {
 
     /// refid: 228
     pub fn seek(&mut self, seconds: f64, mode: Seek) -> Result<(), Error> {
+        if !seconds.is_finite() {
+            return Err(Error::InvalidValue(format!("Cannot seek by {seconds} seconds")));
+        }
         self.send(protocol::Command::Seek { seconds, mode })
     }
 
@@ -342,6 +508,9 @@ impl Video {
     }
 
     pub fn set_volume(&mut self, percent: f64) -> Result<(), Error> {
+        if !(percent.is_finite() && percent >= 0.0) {
+            return Err(Error::InvalidValue(format!("Cannot set the volume to {percent} %")));
+        }
         self.send(protocol::Command::Volume(percent))
     }
 
@@ -355,45 +524,52 @@ impl Video {
     }
 
     fn send(&mut self, command: protocol::Command) -> Result<(), Error> {
+        self.check()?;
+        if self.link.send(&command) {
+            return Ok(());
+        }
+        self.check()?;
+        Err(self.fail(Error::Ended("it reads no more commands".into())))
+    }
+
+    /// refid: 286
+    fn check(&mut self) -> Result<(), Error> {
         if let Some(failure) = &self.failure {
             return Err(failure.clone());
         }
-        if self.commands.write_all(command.line().as_bytes()).is_err() {
-            let ended = Error::Ended(self.exit_status());
-            return Err(self.fail(ended));
+        if self.link.stuck.load(Ordering::Relaxed) {
+            return Err(self.fail(Error::NotResponding));
         }
         Ok(())
     }
 
+    /// refid: 287
     fn fail(&mut self, error: Error) -> Error {
         self.failure = Some(error.clone());
+        if let Some(child) = self.child.take() {
+            reap(child, Duration::ZERO);
+        }
         error
     }
+}
 
-    fn exit_status(&mut self) -> String {
-        let Some(child) = self.child.as_mut() else { return "already ended".into() };
-        match wait_until(child, EXIT_WAIT) {
-            Some(status) => {
-                self.child = None;
-                status.to_string()
-            }
-            None => "its output ended, it still runs".into(),
-        }
+fn check_size(width: u32, height: u32, max_width: u32, max_height: u32) -> Result<(), Error> {
+    if width == 0 || height == 0 {
+        return Err(Error::EmptySize { width, height });
     }
+    if width > max_width || height > max_height {
+        return Err(Error::SizeTooLarge { width, height, max_width, max_height });
+    }
+    Ok(())
 }
 
 impl Drop for Video {
     /// refid: 232
     fn drop(&mut self) {
-        let _ = self.commands.write_all(protocol::Command::Quit.line().as_bytes());
-        if let Some(mut child) = self.child.take() {
-            let reaper = move || {
-                if wait_until(&mut child, QUIT_WAIT).is_none() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-            };
-            let _ = std::thread::Builder::new().name("video reaper".into()).spawn(reaper);
+        self.link.send(&protocol::Command::Quit);
+        self.link.commands.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        if let Some(child) = self.child.take() {
+            reap(child, QUIT_WAIT);
         }
     }
 }

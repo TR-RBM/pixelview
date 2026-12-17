@@ -58,8 +58,25 @@ pub fn stride_bytes(width: u32) -> usize {
 }
 
 /// refid: 188
-pub fn slot_bytes(max_width: u32, max_height: u32) -> usize {
-    (stride_bytes(max_width) * max_height as usize).div_ceil(PAGE) * PAGE
+pub fn slot_bytes(max_width: u32, max_height: u32) -> Option<usize> {
+    let bytes = stride_bytes(max_width).checked_mul(max_height as usize)?;
+    bytes.div_ceil(PAGE).checked_mul(PAGE)
+}
+
+/// refid: 245
+pub const MAX_LINE: usize = 4096;
+
+/// refid: 246
+pub const MAX_SIDE: u32 = 65536;
+
+/// refid: 247
+fn parse_time(word: &str) -> Option<f64> {
+    let seconds: f64 = word.parse().ok()?;
+    seconds.is_finite().then_some(seconds.max(0.0))
+}
+
+fn parse_side(word: &str) -> Option<u32> {
+    word.parse().ok().filter(|side| (1..=MAX_SIDE).contains(side))
 }
 
 fn flag(value: bool) -> &'static str {
@@ -130,7 +147,15 @@ impl Event {
                 stats.volume,
                 flag(stats.mute)
             ),
-            Event::Error(text) => format!("error {}\n", text.replace('\n', " ")),
+            Event::Error(text) => {
+                let mut text = text.replace('\n', " ");
+                let mut end = MAX_LINE / 2;
+                while !text.is_char_boundary(end.min(text.len())) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                format!("error {text}\n")
+            }
         }
     }
 
@@ -143,14 +168,14 @@ impl Event {
         Some(match words.as_slice() {
             ["frame", slot, width, height, stride, time] => Event::Frame {
                 slot: slot.parse().ok()?,
-                width: width.parse().ok()?,
-                height: height.parse().ok()?,
+                width: parse_side(width)?,
+                height: parse_side(height)?,
                 stride: stride.parse().ok()?,
-                time: time.parse().ok()?,
+                time: parse_time(time)?,
             },
-            ["video_size", width, height] => Event::VideoSize { width: width.parse().ok()?, height: height.parse().ok()? },
-            ["duration", seconds] => Event::Duration(seconds.parse().ok()?),
-            ["position", seconds] => Event::Position(seconds.parse().ok()?),
+            ["video_size", width, height] => Event::VideoSize { width: parse_side(width)?, height: parse_side(height)? },
+            ["duration", seconds] => Event::Duration(seconds.parse().ok().filter(|seconds: &f64| seconds.is_finite() && *seconds >= 0.0)?),
+            ["position", seconds] => Event::Position(parse_time(seconds)?),
             ["paused", paused] => Event::Paused(parse_flag(paused)?),
             ["eof"] => Event::EndOfFile,
             ["stats", avsync, output, decoder, delayed, volume, mute] => Event::Stats(Stats {
@@ -211,6 +236,7 @@ mod tests {
             assert_eq!(Event::parse(&event.line()), Some(event.clone()), "{event:?}");
         }
         assert_eq!(Event::parse(&Event::Error("two\nlines".into()).line()), Some(Event::Error("two lines".into())));
+        assert!(Event::Error("é".repeat(5000)).line().len() <= MAX_LINE);
         assert_eq!(Event::parse("frame 1 2"), None);
     }
 
@@ -219,7 +245,8 @@ mod tests {
         assert_eq!(stride_bytes(1920), 7680);
         assert_eq!(stride_bytes(1), 64);
         assert_eq!(stride_bytes(17), 128);
-        assert_eq!(slot_bytes(1920, 1080), 8_294_400);
-        assert_eq!(slot_bytes(1, 1), PAGE);
+        assert_eq!(slot_bytes(1920, 1080), Some(8_294_400));
+        assert_eq!(slot_bytes(1, 1), Some(PAGE));
+        assert_eq!(slot_bytes(u32::MAX, u32::MAX), None);
     }
 }

@@ -53,3 +53,23 @@
 /// Bytes one slot takes for frames up to this size, rounded up to whole pages.
 ```
 
+## refid: 245
+
+```text
+/// The longest line either side sends. An error text is cut to fit; anything longer is a fault.
+```
+
+## refid: 246
+
+```text
+/// The largest width or height of a video, far above real videos (8K is 7680 x 4320); it keeps
+/// sizes from the helper safe to multiply. Wrong for a video wider or taller than this.
+```
+
+## refid: 247
+
+```text
+/// A time in seconds from the helper: finite, and below zero counted as zero, which mpv reports
+/// for files whose first timestamp is negative.
+```
+

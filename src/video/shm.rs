@@ -10,11 +10,16 @@ unsafe extern "C" {
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
     fn mmap(address: *mut c_void, length: usize, protection: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(address: *mut c_void, length: usize) -> c_int;
+    fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
 }
 
 const MFD_CLOEXEC: c_uint = 1;
 const MFD_ALLOW_SEALING: c_uint = 2;
 const F_SETFD: c_int = 2;
+const F_GETFL: c_int = 3;
+const F_SETFL: c_int = 4;
+const O_NONBLOCK: c_int = 0o4000;
+const O_CLOEXEC: c_int = 0o2000000;
 const F_DUPFD_CLOEXEC: c_int = 1030;
 const F_ADD_SEALS: c_int = 1033;
 const F_SEAL_SEAL: c_int = 1;
@@ -31,14 +36,30 @@ fn check(result: c_int) -> io::Result<c_int> {
 /// refid: 190
 pub fn create(length: usize) -> io::Result<OwnedFd> {
     let fd = check(unsafe { memfd_create(c"pixelview-video".as_ptr(), MFD_CLOEXEC | MFD_ALLOW_SEALING) })?;
-    let mut file = unsafe { OwnedFd::from_raw_fd(fd) };
-    if fd < 3 {
-        let moved = check(unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 3) })?;
-        file = unsafe { OwnedFd::from_raw_fd(moved) };
-    }
+    let file = above_standard(unsafe { OwnedFd::from_raw_fd(fd) })?;
     check(unsafe { ftruncate(file.as_raw_fd(), length as i64) })?;
     check(unsafe { fcntl(file.as_raw_fd(), F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) })?;
     Ok(file)
+}
+
+/// refid: 248
+fn above_standard(fd: OwnedFd) -> io::Result<OwnedFd> {
+    if fd.as_raw_fd() >= 3 {
+        return Ok(fd);
+    }
+    let moved = check(unsafe { fcntl(fd.as_raw_fd(), F_DUPFD_CLOEXEC, 3) })?;
+    Ok(unsafe { OwnedFd::from_raw_fd(moved) })
+}
+
+/// refid: 249
+pub fn command_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds: [c_int; 2] = [-1; 2];
+    check(unsafe { pipe2(fds.as_mut_ptr(), O_CLOEXEC) })?;
+    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let (read, write) = (above_standard(read)?, above_standard(write)?);
+    let flags = check(unsafe { fcntl(write.as_raw_fd(), F_GETFL) })?;
+    check(unsafe { fcntl(write.as_raw_fd(), F_SETFL, flags | O_NONBLOCK) })?;
+    Ok((read, write))
 }
 
 /// refid: 191

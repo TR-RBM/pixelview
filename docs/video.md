@@ -30,8 +30,9 @@
 ## refid: 212
 
 ```text
-/// How long to wait for the exit status once the helper's output has ended. After a kill the
-/// status was there within 10 ms; only a helper that closes its output and runs on waits longer.
+/// How long the reading thread waits for the exit status once the helper's output has ended, never
+/// the viewer's thread. After a kill the status was there within 10 ms; only a helper that closes
+/// its output and runs on waits longer.
 ```
 
 ## refid: 213
@@ -73,7 +74,8 @@
 ## refid: 219
 
 ```text
-/// A rendered frame the viewer holds until it gives it back with `Video::release`.
+/// A rendered frame the viewer holds until it gives it back with `Video::release` or drops it;
+/// either frees its slot for the helper.
 ```
 
 ## refid: 220
@@ -153,7 +155,102 @@
 ## refid: 232
 
 ```text
-/// Asks the helper to quit and leaves waiting for it to a thread, so that dropping a video
-    /// never holds up the viewer. A helper that does not end in time is killed.
+/// Asks the helper to quit, closes the command pipe and leaves waiting for it to a thread, so
+    /// that dropping a video never holds up the viewer. A helper that does not end in time is killed.
+```
+
+## refid: 273
+
+```text
+/// Events read ahead of the viewer. When the viewer takes none, the reading thread waits and the
+/// helper then waits on its full output pipe, so the viewer's memory stays bounded.
+```
+
+## refid: 274
+
+```text
+/// Sizes asked for whose frames may still be on their way. Wrong if the viewer asks for more
+/// sizes than this before a single frame comes; the oldest frames are then refused.
+```
+
+## refid: 275
+
+```text
+/// What a video and its frames share: the command pipe and the slots the viewer holds.
+```
+
+## refid: 276
+
+```text
+/// Set when the helper stopped reading commands and the pipe ran full.
+```
+
+## refid: 277
+
+```text
+/// Writes one command without waiting. A line is shorter than PIPE_BUF, so it is written
+    /// whole or not at all. Returns false if the helper is gone or reads no more.
+```
+
+## refid: 278
+
+```text
+/// A value the helper cannot take; the video plays on.
+```
+
+## refid: 279
+
+```text
+/// The helper's output ended; its exit status if it had ended by then.
+```
+
+## refid: 280
+
+```text
+/// The exit status of a helper that has ended, read without reaping it, so that its Child can
+/// still be waited for. Waits up to EXIT_WAIT on the reading thread, never on the viewer's.
+```
+
+## refid: 281
+
+```text
+/// Reads one line into `line`, without its newline, refusing lines longer than MAX_LINE.
+```
+
+## refid: 282
+
+```text
+/// Kills the helper (if it still runs) and reaps it on a thread of its own after `grace`.
+```
+
+## refid: 283
+
+```text
+// A path without a slash would make spawn search PATH for another program than the one checked.
+```
+
+## refid: 284
+
+```text
+// mpv would read a directory as a playlist and a device or pipe as a stream.
+```
+
+## refid: 285
+
+```text
+/// Whether a frame event names a free slot and a size the viewer asked for; if so, the slot
+    /// is marked as held.
+```
+
+## refid: 286
+
+```text
+/// The stored failure, or NotResponding if the command pipe ran full.
+```
+
+## refid: 287
+
+```text
+/// Stores the error, so that every later call returns it, and kills the helper.
 ```
 

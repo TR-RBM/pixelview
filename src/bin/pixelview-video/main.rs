@@ -13,15 +13,15 @@ use std::ffi::{c_int, c_void};
 use std::io::{BufRead, Write};
 use std::os::fd::{FromRawFd, RawFd};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use mpv::{Player, RenderContext, RenderParam};
 use protocol::{Command, Event, Seek};
 
-const USAGE: &str = "Usage: pixelview-video --shm-fd FD --slots N --slot-bytes BYTES --size WxH [--ao NAME] [--libmpv FILE] [--threads N] [--block yes|no] -- FILE
+const USAGE: &str = "Usage: pixelview-video --shm-fd FD --command-fd FD --slots N --slot-bytes BYTES --size WxH [--ao NAME] [--libmpv FILE] [--threads N] [--block yes|no] -- FILE
 
 Started by pixelview, which reads its frames from shared memory.";
 
@@ -30,6 +30,7 @@ const DECODER_THREADS: u32 = 4;
 
 struct Arguments {
     shm_fd: RawFd,
+    command_fd: RawFd,
     slots: usize,
     slot_bytes: usize,
     width: u32,
@@ -44,6 +45,7 @@ struct Arguments {
 fn parse_arguments() -> Result<Arguments, String> {
     let mut arguments = std::env::args_os().skip(1);
     let mut shm_fd = None;
+    let mut command_fd = None;
     let mut slots = None;
     let mut slot_bytes = None;
     let mut size = None;
@@ -62,6 +64,7 @@ fn parse_arguments() -> Result<Arguments, String> {
         let invalid = || format!("Invalid value for {name}: {value}");
         match name.as_str() {
             "--shm-fd" => shm_fd = Some(value.parse().map_err(|_| invalid())?),
+            "--command-fd" => command_fd = Some(value.parse().map_err(|_| invalid())?),
             "--slots" => slots = Some(value.parse().map_err(|_| invalid())?),
             "--slot-bytes" => slot_bytes = Some(value.parse().map_err(|_| invalid())?),
             "--size" => {
@@ -79,6 +82,7 @@ fn parse_arguments() -> Result<Arguments, String> {
     let (width, height) = size.ok_or_else(|| missing("--size"))?;
     Ok(Arguments {
         shm_fd: shm_fd.ok_or_else(|| missing("--shm-fd"))?,
+        command_fd: command_fd.ok_or_else(|| missing("--command-fd"))?,
         slots: slots.filter(|&slots| slots > 0).ok_or_else(|| missing("--slots"))?,
         slot_bytes: slot_bytes.ok_or_else(|| missing("--slot-bytes"))?,
         width,
@@ -114,8 +118,50 @@ enum RenderMessage {
 
 struct Shared {
     /// refid: 171
-    time: AtomicU64,
+    time: Mutex<FrameTime>,
+    time_changed: Condvar,
     quit: AtomicBool,
+    /// refid: 233
+    pictured: AtomicBool,
+}
+
+/// refid: 234
+#[derive(Clone, Copy)]
+struct FrameTime {
+    seconds: f64,
+    /// refid: 235
+    changes: u64,
+    /// refid: 236
+    seeking: bool,
+}
+
+/// refid: 237
+const TIME_WAIT: Duration = Duration::from_millis(100);
+
+impl Shared {
+    fn lock_time(&self) -> std::sync::MutexGuard<'_, FrameTime> {
+        self.time.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// refid: 238
+    fn set_time(&self, seconds: f64, restart: bool) {
+        let mut time = self.lock_time();
+        if restart || (!time.seeking && seconds != time.seconds) {
+            *time = FrameTime { seconds, changes: time.changes + 1, seeking: false };
+            self.time_changed.notify_all();
+        }
+    }
+
+    fn seek_started(&self) {
+        self.lock_time().seeking = true;
+    }
+
+    /// refid: 239
+    fn time_after(&self, seen: u64, wait: Duration) -> FrameTime {
+        let time = self.lock_time();
+        let (time, _) = self.time_changed.wait_timeout_while(time, wait, |time| time.changes <= seen).unwrap_or_else(|poisoned| poisoned.into_inner());
+        *time
+    }
 }
 
 unsafe extern "C" fn on_update(context: *mut c_void) {
@@ -195,6 +241,7 @@ fn render_loop(renderer: Renderer, mut slots: Slots, inbox: Receiver<RenderMessa
     let mut resize_pending = false;
     let mut delivered: Option<(u32, u32)> = None;
     let mut pause_settle: Option<Instant> = None;
+    let mut time_seen = 0;
     loop {
         let first = match pause_settle.filter(|_| !frame_pending) {
             Some(deadline) => match inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
@@ -245,12 +292,22 @@ fn render_loop(renderer: Renderer, mut slots: Slots, inbox: Receiver<RenderMessa
         }
         if frame_pending || resize_pending {
             if let Some(slot) = slots.free() {
+                // refid: 240
+                let new_picture = frame_pending && !renderer.next_is_redraw();
+                let mut time = shared.time_after(time_seen, Duration::ZERO);
                 renderer.render(unsafe { slots.memory.as_ptr().add(slot * slots.slot_bytes) }, width, height, block);
+                if new_picture {
+                    if time.changes <= time_seen {
+                        time = shared.time_after(time_seen, TIME_WAIT);
+                    }
+                    time_seen = time.changes;
+                }
+                let time = time.seconds;
                 frame_pending = false;
                 resize_pending = false;
                 delivered = Some((width, height));
                 slots.held_by_viewer[slot] = true;
-                let time = f64::from_bits(shared.time.load(Ordering::Acquire));
+                shared.pictured.store(true, Ordering::Release);
                 emit(&Event::Frame { slot, width, height, stride: protocol::stride_bytes(width), time });
             }
         }
@@ -273,8 +330,8 @@ fn stats(player: Player) -> Event {
     })
 }
 
-fn read_commands(player: Player, render: Sender<RenderMessage>, shared: Arc<Shared>) {
-    for line in std::io::stdin().lock().lines() {
+fn read_commands(input: std::fs::File, player: Player, render: Sender<RenderMessage>, shared: Arc<Shared>) {
+    for line in std::io::BufReader::new(input).lines() {
         let Ok(line) = line else { break };
         let Some(command) = Command::parse(&line) else {
             eprintln!("pixelview-video: unknown command: {line}");
@@ -311,8 +368,22 @@ const OBSERVE_PAUSE: u64 = 4;
 const OBSERVE_END: u64 = 5;
 const OBSERVE_TIME: u64 = 6;
 
+/// refid: 241
+const NO_PICTURE_LIMIT: f64 = 3.0;
+
+fn no_picture() -> ! {
+    fail(format!("The video shows no picture: none could be decoded in the first {NO_PICTURE_LIMIT} s"))
+}
+
+/// refid: 242
+fn video_size(player: Player) -> Option<(u32, u32)> {
+    let side = |name: &str| player.integer(name).and_then(|side| u32::try_from(side).ok()).filter(|side| (1..=protocol::MAX_SIDE).contains(side));
+    Some((side("dwidth")?, side("dheight")?))
+}
+
 fn event_loop(player: Player, shared: &Shared, render: &Sender<RenderMessage>) {
-    let mut size = (0i64, 0i64);
+    let mut size = None;
+    let mut restarted_at = 0.0;
     loop {
         let event = unsafe { &*(player.api.mpv_wait_event)(player.handle, -1.0) };
         if shared.quit.load(Ordering::Acquire) {
@@ -326,8 +397,11 @@ fn event_loop(player: Player, shared: &Shared, render: &Sender<RenderMessage>) {
                     fail(format!("The video could not be played: {}", player.api.error_text(end.error)));
                 }
             }
+            mpv::EVENT_SEEK => shared.seek_started(),
             mpv::EVENT_PLAYBACK_RESTART => {
                 if let Some(seconds) = player.double("time-pos") {
+                    shared.set_time(seconds, true);
+                    restarted_at = seconds;
                     emit(&Event::Position(seconds));
                 }
             }
@@ -337,21 +411,33 @@ fn event_loop(player: Player, shared: &Shared, render: &Sender<RenderMessage>) {
                     continue;
                 }
                 let double = || unsafe { *(property.data as *const f64) };
-                let integer = || unsafe { *(property.data as *const i64) };
                 let flag = || unsafe { *(property.data as *const c_int) } != 0;
                 match event.reply_userdata {
                     OBSERVE_DURATION => emit(&Event::Duration(double())),
-                    OBSERVE_WIDTH => size.0 = integer(),
-                    OBSERVE_HEIGHT => size.1 = integer(),
+                    OBSERVE_WIDTH | OBSERVE_HEIGHT => {
+                        let now = video_size(player);
+                        if now.is_some() && now != size {
+                            size = now;
+                            let (width, height) = now.unwrap_or_default();
+                            emit(&Event::VideoSize { width, height });
+                        }
+                    }
                     OBSERVE_PAUSE => {
                         let _ = render.send(RenderMessage::Paused(flag()));
                     }
-                    OBSERVE_END if flag() => emit(&Event::EndOfFile),
-                    OBSERVE_TIME => shared.time.store(double().to_bits(), Ordering::Release),
+                    OBSERVE_END if flag() => {
+                        if !shared.pictured.load(Ordering::Acquire) {
+                            no_picture();
+                        }
+                        emit(&Event::EndOfFile);
+                    }
+                    OBSERVE_TIME => {
+                        shared.set_time(double(), false);
+                        if double() - restarted_at >= NO_PICTURE_LIMIT && !shared.pictured.load(Ordering::Acquire) {
+                            no_picture();
+                        }
+                    }
                     _ => {}
-                }
-                if matches!(event.reply_userdata, OBSERVE_WIDTH | OBSERVE_HEIGHT) && size.0 > 0 && size.1 > 0 {
-                    emit(&Event::VideoSize { width: size.0 as u32, height: size.1 as u32 });
                 }
             }
             _ => {}
@@ -360,6 +446,10 @@ fn event_loop(player: Player, shared: &Shared, render: &Sender<RenderMessage>) {
 }
 
 fn main() {
+    // refid: 243
+    if let Err(error) = std::fs::write("/proc/self/oom_score_adj", "1000") {
+        eprintln!("pixelview-video: oom_score_adj: {error}");
+    }
     let arguments = parse_arguments().unwrap_or_else(|text| fail(text));
 
     let length = arguments.slot_bytes.checked_mul(arguments.slots).unwrap_or(usize::MAX);
@@ -389,6 +479,12 @@ fn main() {
         ("vo", "libmpv"),
         ("hwdec", "no"),
         ("keep-open", "yes"),
+        // refid: 244
+        ("access-references", "no"),
+        ("load-unsafe-playlists", "no"),
+        ("directory-mode", "ignore"),
+        ("autocreate-playlist", "no"),
+        ("autoload-files", "no"),
         ("audio-client-name", "pixelview"),
         ("vd-lavc-threads", &threads),
         // refid: 175
@@ -432,7 +528,7 @@ fn main() {
     player.observe(OBSERVE_TIME, "time-pos", mpv::FORMAT_DOUBLE);
     player.command(&["loadfile", &arguments.file.to_string_lossy()]);
 
-    let shared = Arc::new(Shared { time: AtomicU64::new(0f64.to_bits()), quit: AtomicBool::new(false) });
+    let shared = Arc::new(Shared { time: Mutex::new(FrameTime { seconds: 0.0, changes: 0, seeking: false }), time_changed: Condvar::new(), quit: AtomicBool::new(false), pictured: AtomicBool::new(false) });
     let slots = Slots { memory, slot_bytes: arguments.slot_bytes, held_by_viewer: vec![false; arguments.slots], next: 0 };
     let renderer = Renderer { api, context };
     let size = (arguments.width, arguments.height);
@@ -442,10 +538,11 @@ fn main() {
         .name("render".into())
         .spawn(move || render_loop(renderer, slots, render_inbox, size, block, render_shared))
         .unwrap_or_else(|error| fail(format!("No render thread: {error}")));
+    let commands = unsafe { std::fs::File::from_raw_fd(arguments.command_fd) };
     let command_shared = shared.clone();
     std::thread::Builder::new()
         .name("commands".into())
-        .spawn(move || read_commands(player, render_sender, command_shared))
+        .spawn(move || read_commands(commands, player, render_sender, command_shared))
         .unwrap_or_else(|error| fail(format!("No command thread: {error}")));
 
     event_loop(player, &shared, callback_sender);
