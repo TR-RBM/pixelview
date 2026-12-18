@@ -33,6 +33,7 @@ pixelview FILE
 | <kbd>Left Arrow</kbd>, <kbd>A</kbd>, <kbd>S</kbd> | Show the previous image or video of the folder |
 | Mouse wheel, <kbd>+</kbd>, <kbd>-</kbd> | Zoom in or out |
 | Drag with the left mouse button | Move the image |
+| Click or drag on the time bar | Jump to a place in a video |
 | <kbd>C</kbd> | Fit the image to the window |
 | <kbd>R</kbd> | Rotate the image to the right |
 | <kbd>Shift</kbd>+<kbd>R</kbd> | Rotate the image to the left |
@@ -54,13 +55,13 @@ pixelview FILE
 
 ## Settings
 
-Move the mouse pointer to show the settings panel. The panel hides after 2 seconds without a movement, unless the pointer is on it. While a video is shown, the panel begins with the section Video: play and pause, the position in the video and the volume.
+Move the mouse pointer to show the settings panel. The panel hides after 2 seconds without a movement, unless the pointer is on it. While a video is shown, the panel begins with the section Video (play and pause, the volume), and a time bar shows at the bottom of the window with it.
 
 pixelview stores the settings and the window state in `$XDG_CONFIG_HOME/pixelview/config.toml` (default `~/.config/pixelview/config.toml`).
 
 ## Icons
 
-![The 38 icons of the settings panel](assets/icons-overview.png)
+![The 37 icons of the settings panel](assets/icons-overview.png)
 
 The icons of the settings panel are the PNG files in `assets/icons`, each 16 x 16 pixels. To change an icon, edit its file and build pixelview again.
 

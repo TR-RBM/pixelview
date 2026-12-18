@@ -208,3 +208,26 @@
     /// shown size at scale 1, so that the frame is copied, not averaged.
 ```
 
+## refid: 345
+
+```text
+/// The shortest time between two keyframe seeks while the time bar is dragged. It keeps a pointer
+/// that reports a thousand moves a second from filling the helper's command pipe; one frame of a
+/// 30 frames/s video, since the picture cannot follow faster than a keyframe decodes. Wrong if a
+/// keyframe seek takes much less, then the picture lags the pointer more than it must.
+```
+
+## refid: 346
+
+```text
+/// When the last keyframe seek of a drag on the time bar was sent, and whether a newer target
+    /// waits for DRAG_SEEK_GAP to pass.
+```
+
+## refid: 347
+
+```text
+/// Sends the waiting drag target as a keyframe seek once DRAG_SEEK_GAP has passed since the
+    /// last one; returns when to try again otherwise.
+```
+

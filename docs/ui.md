@@ -71,3 +71,43 @@
 /// What the section Video shows; present only while a video is shown.
 ```
 
+## refid: 350
+
+```text
+/// The time bar at the bottom of the window while a video is shown: its time, a track to click or
+/// drag, and its length. It shows and hides with the settings panel and stops left of the panel
+/// where the two would overlap.
+```
+
+## refid: 351
+
+```text
+/// Room for the time label above the bar: the height of a tooltip and a gap.
+```
+
+## refid: 352
+
+```text
+/// The shortest track that is still drawn; below it the bar shows the times alone.
+```
+
+## refid: 353
+
+```text
+/// The area the bar and its time label may cover.
+```
+
+## refid: 354
+
+```text
+/// Draws the bar; `pointer` is the x of the pointer while it rests on the track or drags it,
+    /// for the time label above that place.
+```
+
+## refid: 355
+
+```text
+/// The middle of the notice: 40 above the window's bottom edge, or, while the time bar shows, so
+/// high that the notice box (half its height is 17) keeps a gap of 4 above the bar's time label.
+```
+

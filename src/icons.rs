@@ -36,7 +36,6 @@ pub enum IconId {
     ArrowDown,
     DropDown,
     Playback,
-    Position,
     Volume,
     Play,
     Pause,
@@ -74,7 +73,7 @@ mod tests {
     const PER_ROW: usize = 5;
     const OVERVIEW_SCALE: usize = 3;
 
-    const ALL: [IconId; 38] = [
+    const ALL: [IconId; 37] = [
         IconId::Options,
         IconId::Actions,
         IconId::SortBy,
@@ -107,7 +106,6 @@ mod tests {
         IconId::ArrowDown,
         IconId::DropDown,
         IconId::Playback,
-        IconId::Position,
         IconId::Volume,
         IconId::Play,
         IconId::Pause,

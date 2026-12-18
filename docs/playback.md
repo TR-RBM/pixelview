@@ -147,3 +147,17 @@
     /// comes add up, as they do in mpv.
 ```
 
+## refid: 348
+
+```text
+/// The time a seek is on its way to, else the time of the shown frame, so that the time bar
+    /// does not jump back between a seek and its first frame.
+```
+
+## refid: 349
+
+```text
+/// Seeks to the keyframe near `seconds`, for a picture that follows the pointer while the time
+    /// bar is dragged; an exact seek_to on release then lands on the time itself.
+```
+

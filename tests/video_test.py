@@ -224,18 +224,13 @@ def panel_part(session):
     time.sleep(0.2)
     session.expect(frozen(viewer, 0.8), "frames came after the button Pause")
     session.shot("panel-paused")
+    time_bar_steps(session)
+    viewer.move("pointer to Play", *viewer.play_button())
     viewer.step("button Play", "click", "1")
     session.expect(not frozen(viewer, 0.5), "the button Play did not play the video")
-    viewer.move("pointer to the position slider", *viewer.position_slider(0.5))
-    effect(session, "click Position at 50 %", lambda t: 29.4 <= t <= 30.6, "click", "1")
-    x0, y0 = viewer.position_slider(0.5)
-    x1, _ = viewer.position_slider(0.2)
-    viewer.step("drag Position (press)", "mousedown", "1")
-    for index in range(1, 6):
-        viewer.step("drag Position", "mousemove", str(x0 + (x1 - x0) * index // 6), str(y0), settle=0.05)
-    effect(session, "drag Position to 20 %", lambda t: 11.4 <= t <= 12.6, "mousemove", str(x1), str(y0))
-    session.shot("panel-position-drag")
-    viewer.step("drag Position (release)", "mouseup", "1")
+    x, y = viewer.time_bar(0.25)
+    viewer.move("pointer to the time bar at 25 % (playing)", x, y)
+    effect(session, "click the time bar at 25 % (playing)", lambda t: 14.4 <= t <= 15.6, "click", "1")
     viewer.move("pointer to the volume slider", *viewer.volume_slider(0.3))
     viewer.step("click Volume at 30 %", "click", "1")
     session.expect(config_sound(session).get("volume") == volume_at(0.3), "Volume slider at 30 %: stored {}".format(config_sound(session)))
@@ -260,6 +255,49 @@ def panel_part(session):
     session.expect(config_sound(session).get("mute") is False, "button Mute again: stored {}".format(config_sound(session)))
     viewer.move("pointer back to the time", *viewer.at(drive.TIME_X + 20, drive.VIDEO_ROWS["playback"]))
     session.shot("panel-time")
+
+
+def time_bar_steps(session):
+    """The time bar while the video of 1:00 is paused near its start: it shows with the panel, a time
+    label follows the pointer on the track, a click lands on its time, a drag shows keyframes on the way
+    and lands on its time when released, the wheel jumps 5 s, a notice stays above it, and it stays
+    while the pointer rests on it."""
+    viewer = session.viewer
+    top = viewer.bar_top()
+    box = (viewer.origin[0], top - 30, viewer.origin[0] + viewer.width, top + drive.BAR_HEIGHT)
+    session.last_shot = None
+    session.changed("time-bar", box)
+    x, y = viewer.time_bar(0.5)
+    viewer.move("pointer to the time bar at 50 %", x, y)
+    time.sleep(0.1)
+    session.expect(session.changed("time-bar-hover", box), "no time label showed over the time bar")
+    viewer.move("pointer along the time bar to 60 %", *viewer.time_bar(0.6))
+    time.sleep(0.1)
+    session.expect(session.changed("time-bar-hover-moved", box), "the time label did not follow the pointer")
+    viewer.move("pointer back to the time bar at 50 %", x, y)
+    effect(session, "click the time bar at 50 % (paused)", lambda t: 29.4 <= t <= 30.6, "click", "1")
+    x0, y0 = viewer.time_bar(0.5)
+    x1, _ = viewer.time_bar(0.2)
+    viewer.step("drag the time bar (press)", "mousedown", "1")
+    for index in range(1, 6):
+        viewer.step("drag the time bar", "mousemove", str(x0 + (x1 - x0) * index // 6), str(y0), settle=0.05)
+    # Keyframes of the looped test video lie 2.6 to 4 s apart, so a keyframe seek to 12 s lands within 4 s of it.
+    effect(session, "drag the time bar to 20 %", lambda t: 8.0 <= t <= 12.6, "mousemove", str(x1), str(y0))
+    session.shot("time-bar-drag")
+    effect(session, "release the time bar at 20 %", lambda t: 11.4 <= t <= 12.6, "mouseup", "1")
+    seen = len(viewer.events)
+    viewer.wheel("wheel up on the time bar", True)
+    frame = wait_frame(viewer, seen, lambda t: t >= 16.4)
+    session.expect(frame is not None, "the wheel on the time bar did not jump forward")
+    note(session, "one wheel click on the time bar: 12 s to {:.2f} s".format(frame[1] if frame else -1))
+    viewer.key("key Down (a notice over the time bar)", "Down")
+    time.sleep(0.2)
+    session.shot("time-bar-notice")
+    viewer.key("key Up (volume back)", "Up")
+    time.sleep(3.2)
+    session.changed("time-bar-held-before", box)
+    time.sleep(2.5)
+    session.expect(not session.changed("time-bar-held", box), "the time bar hid while the pointer rested on it")
 
 
 def end_part(session):
@@ -360,6 +398,10 @@ def window_part(session):
 
     note(session, "window {}x{}: frames {}".format(viewer.width, viewer.height, sizes(0)))
     session.shot("window-800x600")
+    viewer.move("show the panel and the time bar (800x600)", viewer.origin[0] + 200, viewer.origin[1] + 200)
+    viewer.move("pointer moves (800x600)", viewer.origin[0] + 210, viewer.origin[1] + 210)
+    time.sleep(0.3)
+    session.shot("window-800x600-bar")
     centre = (viewer.origin[0] + viewer.width // 2, viewer.origin[1] + viewer.height // 2)
     viewer.move("pointer to the video centre", *centre)
     time.sleep(2.5)

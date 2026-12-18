@@ -348,6 +348,7 @@ fn read_commands(input: std::fs::File, player: Player, render: Sender<RenderMess
             Command::Pause => player.command(&["set", "pause", "yes"]),
             Command::Seek { seconds, mode: Seek::Absolute } => player.command(&["seek", &seconds.to_string(), "absolute+exact"]),
             Command::Seek { seconds, mode: Seek::Relative } => player.command(&["seek", &seconds.to_string(), "relative+exact"]),
+            Command::Seek { seconds, mode: Seek::Keyframe } => player.command(&["seek", &seconds.to_string(), "absolute+keyframes"]),
             Command::StepForward => player.command(&["frame-step"]),
             Command::StepBack => player.command(&["frame-step", "-1", "seek"]),
             Command::Volume(percent) => player.command(&["set", "volume", &percent.to_string()]),

@@ -70,6 +70,7 @@ pub enum Hit {
     Play,
     Pause,
     Mute,
+    TimeBar,
     Toggle(Toggle),
     Action(Action),
     SortField,
@@ -386,8 +387,6 @@ impl Builder {
         let baseline = self.origin_y + (top * 2 + BUTTON_ROW) * self.scale / 2 + text::cap_height(size * self.scale) / 2;
         let x = self.origin_x + (CONTROL_X + BUTTON + TIME_GAP) * self.scale;
         self.labels.push(Label::Text { text, x, baseline, size });
-        let top = self.row(IconId::Position, "Position", SLIDER_ROW);
-        self.slider(top, Slider::Position, video.position());
         let top = self.row(IconId::Volume, "Volume", BUTTON_ROW);
         let width = self.control_width() - BUTTON - TIME_GAP;
         let rect = self.rect(CONTROL_X, top, width, BUTTON_ROW);
@@ -571,14 +570,7 @@ impl Layout {
                     text.draw_centred(target, clip, rect, caption, NORMAL * s, *strong, TEXT);
                 }
                 Kind::Slider { position } => {
-                    let (from, to) = knob_range(rect, s);
-                    let middle = (rect.y0 + rect.y1) / 2;
-                    let knob_x = from + (f64::from(to - from) * position).round() as i32;
-                    let track = Rect { x0: rect.x0, y0: middle - s, x1: rect.x1, y1: middle + s };
-                    fill(target, track.intersect(clip), LINE);
-                    fill(target, Rect { x1: knob_x, ..track }.intersect(clip), ACCENT);
-                    let colour = if hovered || pressed == Some(widget.hit) { TEXT } else { ACCENT };
-                    disc(target, clip, knob_x, middle, KNOB * s, colour);
+                    draw_slider(target, clip, rect, *position, hovered || pressed == Some(widget.hit), s);
                 }
                 Kind::Field { text: value, drop_down, active } => {
                     fill(target, rect.intersect(clip), face);
@@ -658,6 +650,105 @@ impl Builder {
 
 fn knob_range(rect: Rect, scale: i32) -> (i32, i32) {
     (rect.x0 + KNOB * scale, rect.x1 - KNOB * scale)
+}
+
+fn draw_slider(target: &mut Target, clip: Rect, rect: Rect, position: f64, lit: bool, scale: i32) {
+    let (from, to) = knob_range(rect, scale);
+    let middle = (rect.y0 + rect.y1) / 2;
+    let knob_x = from + (f64::from(to - from) * position).round() as i32;
+    let track = Rect { x0: rect.x0, y0: middle - scale, x1: rect.x1, y1: middle + scale };
+    fill(target, track.intersect(clip), LINE);
+    fill(target, Rect { x1: knob_x, ..track }.intersect(clip), ACCENT);
+    disc(target, clip, knob_x, middle, KNOB * scale, if lit { TEXT } else { ACCENT });
+}
+
+/// refid: 350
+pub struct TimeBar {
+    pub rect: Rect,
+    track: Rect,
+    scale: i32,
+    position: f64,
+    time: String,
+    length: String,
+    duration: Option<f64>,
+}
+
+const BAR_HEIGHT: i32 = BUTTON_ROW;
+const BAR_PAD: i32 = PAD_RIGHT;
+/// refid: 351
+const BAR_LABEL: i32 = 20;
+const BAR_LABEL_GAP: i32 = 4;
+/// refid: 352
+const BAR_TRACK_MIN: i32 = 2 * KNOB + 8;
+
+impl TimeBar {
+    pub fn new(video: &VideoValues, window_width: u32, window_height: u32, panel: Option<Rect>, scale: i32) -> TimeBar {
+        let s = scale;
+        let y1 = window_height as i32 - MARGIN * s;
+        let y0 = y1 - BAR_HEIGHT * s;
+        let x0 = MARGIN * s;
+        let mut x1 = window_width as i32 - MARGIN * s;
+        if let Some(panel) = panel.filter(|panel| panel.y1 + MARGIN * s > y0) {
+            x1 = x1.min(panel.x0 - MARGIN * s);
+        }
+        let x1 = x1.max(x0);
+        let (time, length) = playback_time(video.time, video.duration);
+        let text_width = text::width(&time, NORMAL * s).max(text::width(&length, NORMAL * s));
+        let track = Rect { x0: x0 + (BAR_PAD + TIME_GAP) * s + text_width, y0, x1: x1 - (BAR_PAD + TIME_GAP) * s - text_width, y1 };
+        let track = if video.duration.is_some() && track.width() >= BAR_TRACK_MIN * s { track } else { Rect::default() };
+        TimeBar { rect: Rect { x0, y0, x1, y1 }, track, scale, position: video.position(), time, length, duration: video.duration }
+    }
+
+    /// refid: 353
+    pub fn area(&self, window_width: u32) -> Rect {
+        Rect { x0: 0, y0: self.rect.y0 - (BAR_LABEL + BAR_LABEL_GAP) * self.scale, x1: window_width as i32, y1: self.rect.y1 }
+    }
+
+    pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
+        if self.track.contains(x, y) {
+            Some(Hit::Slider(Slider::Position))
+        } else {
+            self.rect.contains(x, y).then_some(Hit::TimeBar)
+        }
+    }
+
+    pub fn position_at(&self, x: f64) -> f64 {
+        let (from, to) = knob_range(self.track, self.scale);
+        ((x - f64::from(from)) / f64::from((to - from).max(1))).clamp(0.0, 1.0)
+    }
+
+    pub fn time_at(&self, x: f64) -> Option<f64> {
+        Some(self.position_at(x) * self.duration?)
+    }
+
+    /// refid: 354
+    pub fn draw(&self, target: &mut Target, clip: Rect, text: &mut Text, pointer: Option<f64>, lit: bool) {
+        let s = self.scale;
+        fill(target, self.rect.intersect(clip), PANEL);
+        outline(target, clip, self.rect, LINE, s);
+        let baseline = (self.rect.y0 + self.rect.y1 + text::cap_height(NORMAL * s)) / 2;
+        text.draw(target, clip, self.rect.x0 + BAR_PAD * s, baseline, &self.time, NORMAL * s, false, TEXT);
+        let length_x = self.rect.x1 - BAR_PAD * s - text::width(&self.length, NORMAL * s);
+        if length_x > self.rect.x0 + BAR_PAD * s + text::width(&self.time, NORMAL * s) {
+            text.draw(target, clip, length_x, baseline, &self.length, NORMAL * s, false, TEXT_DIM);
+        }
+        if self.track.is_empty() {
+            return;
+        }
+        draw_slider(target, clip, self.track, self.position, lit, s);
+        if let Some((x, seconds)) = pointer.and_then(|x| Some((x, self.time_at(x)?))) {
+            let long = self.duration.is_some_and(|duration| duration >= 3600.0);
+            let label = format_time(seconds, long);
+            let width = text::width(&label, NORMAL * s) + 12 * s;
+            let (from, to) = knob_range(self.track, s);
+            let centre = (x.round() as i32).clamp(from, to);
+            let left = (centre - width / 2).clamp(0, (target.width as i32 - width).max(0));
+            let rect = Rect::new(left, self.rect.y0 - (BAR_LABEL + BAR_LABEL_GAP) * s, width, BAR_LABEL * s);
+            fill(target, rect.intersect(clip), PANEL);
+            outline(target, clip, rect, LINE, s);
+            text.draw_centred(target, clip, rect, &label, NORMAL * s, false, TEXT);
+        }
+    }
 }
 
 pub fn outline(target: &mut Target, clip: Rect, rect: Rect, colour: u32, thickness: i32) {
@@ -740,9 +831,15 @@ pub fn draw_message(target: &mut Target, clip: Rect, text: &mut Text, name: &str
     text_box(target, clip, text, x, y, &[(&name, true, TEXT), (&reason, false, TEXT)], scale)
 }
 
-pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &str, scale: i32) -> Rect {
+/// refid: 355
+fn notice_centre(window_height: u32, bar: Option<&TimeBar>, scale: i32) -> i32 {
+    let low = window_height as i32 - 40 * scale;
+    bar.map_or(low, |bar| low.min(bar.rect.y0 - (BAR_LABEL + BAR_LABEL_GAP + 4 + 17) * scale))
+}
+
+pub fn draw_notice(target: &mut Target, clip: Rect, text: &mut Text, notice: &str, bar: Option<&TimeBar>, scale: i32) -> Rect {
     let notice: String = notice.chars().take(columns_for(target.width as u32, scale)).collect();
-    let (x, y) = (target.width as i32 / 2, target.height as i32 - 40 * scale);
+    let (x, y) = (target.width as i32 / 2, notice_centre(target.height as u32, bar, scale));
     text_box(target, clip, text, x, y, &[(&notice, false, TEXT)], scale)
 }
 
@@ -803,8 +900,8 @@ pub fn draw_help(target: &mut Target, clip: Rect, text: &mut Text, scale: i32) -
     rect
 }
 
-pub fn notice_area(window_width: u32, window_height: u32, scale: i32) -> Rect {
-    Rect::new(0, window_height as i32 - 64 * scale, window_width as i32, 48 * scale)
+pub fn notice_area(window_width: u32, window_height: u32, bar: Option<&TimeBar>, scale: i32) -> Rect {
+    Rect::new(0, notice_centre(window_height, bar, scale) - 24 * scale, window_width as i32, 48 * scale)
 }
 
 pub fn draw_tooltip(target: &mut Target, clip: Rect, text: &mut Text, tip: &str, pointer_x: i32, pointer_y: i32, scale: i32) -> Rect {
@@ -1024,8 +1121,8 @@ mod tests {
         shown.video = Some(video());
         let layout = Layout::new(&shown, 1920, 1);
         let top = |hit: Hit| layout.widgets.iter().find(|widget| widget.hit == hit).map(|widget| widget.rect.y0).unwrap();
-        assert!(top(Hit::Pause) < top(Hit::Slider(Slider::Position)));
-        assert!(top(Hit::Slider(Slider::Position)) < top(Hit::Slider(Slider::Volume)));
+        assert!(top(Hit::Pause) < top(Hit::Slider(Slider::Volume)));
+        assert!(layout.widgets.iter().all(|widget| widget.hit != Hit::Slider(Slider::Position)), "the position is on the time bar");
         assert_eq!(top(Hit::Slider(Slider::Volume)) + (BUTTON_ROW - BUTTON) / 2, top(Hit::Mute));
         assert!(top(Hit::Mute) < top(Hit::Toggle(Toggle::AlwaysOnTop)));
         let first = image.widgets.iter().find(|widget| widget.hit == Hit::Toggle(Toggle::AlwaysOnTop)).unwrap().rect.y0;
@@ -1033,6 +1130,66 @@ mod tests {
         shown.video = Some(VideoValues { playing: false, ..video() });
         let paused = Layout::new(&shown, 1920, 1);
         assert!(paused.widgets.iter().any(|widget| widget.hit == Hit::Play));
+    }
+
+    fn bar(video: &VideoValues, width: u32, height: u32, panel: Option<Rect>) -> TimeBar {
+        TimeBar::new(video, width, height, panel, 1)
+    }
+
+    #[test]
+    fn the_time_bar_spans_the_bottom_and_stops_left_of_a_low_panel() {
+        let short = Rect::new(1588, 8, 324, 560);
+        let wide = bar(&video(), 1920, 1080, Some(short));
+        assert_eq!(wide.rect, Rect::new(8, 1042, 1904, 30));
+        let tall = Rect::new(476, 8, 316, 580);
+        let beside = bar(&video(), 800, 600, Some(tall));
+        assert_eq!((beside.rect.x0, beside.rect.x1), (8, 468));
+        assert!(beside.rect.x1 + MARGIN <= tall.x0);
+        let tiny = bar(&video(), 40, 600, Some(Rect::new(0, 8, 40, 590)));
+        assert!(tiny.rect.width() >= 0 && tiny.track.is_empty());
+    }
+
+    #[test]
+    fn the_track_takes_clicks_between_the_times() {
+        let shown = VideoValues { time: 30.0, duration: Some(120.0), ..video() };
+        let wide = bar(&shown, 1920, 1080, None);
+        let middle = f64::from(wide.rect.y0 + wide.rect.y1) / 2.0;
+        let (from, to) = knob_range(wide.track, 1);
+        assert_eq!(wide.hit(f64::from(from), middle), Some(Hit::Slider(Slider::Position)));
+        assert_eq!(wide.hit(f64::from(wide.rect.x0 + 2), middle), Some(Hit::TimeBar));
+        assert_eq!(wide.hit(f64::from(wide.rect.x1 - 2), middle), Some(Hit::TimeBar));
+        assert_eq!(wide.hit(960.0, f64::from(wide.rect.y0 - 1)), None);
+        assert_eq!(wide.time_at(f64::from(from)), Some(0.0));
+        assert_eq!(wide.time_at(f64::from(to)), Some(120.0));
+        assert_eq!(wide.time_at(0.0), Some(0.0));
+        assert_eq!(wide.time_at(5000.0), Some(120.0));
+        let half = wide.time_at(f64::from(from + to) / 2.0).unwrap();
+        assert!((half - 60.0).abs() < 0.1, "{half}");
+        let text_end = wide.rect.x0 + BAR_PAD + text::width("0:30", NORMAL);
+        assert!(text_end + TIME_GAP <= wide.track.x0);
+        assert!(wide.track.x1 + TIME_GAP + text::width("2:00", NORMAL) <= wide.rect.x1 - BAR_PAD);
+        let unknown = bar(&VideoValues { duration: None, ..video() }, 1920, 1080, None);
+        assert_eq!(unknown.hit(960.0, middle), Some(Hit::TimeBar));
+        assert_eq!(unknown.time_at(960.0), None);
+    }
+
+    #[test]
+    fn long_times_keep_the_track_apart_from_the_texts() {
+        let shown = VideoValues { time: 754.0, duration: Some(40000.0), ..video() };
+        let wide = bar(&shown, 1280, 720, None);
+        assert_eq!((wide.time.as_str(), wide.length.as_str()), ("0:12:34", "11:06:40"));
+        let longest = text::width(&wide.length, NORMAL);
+        assert!(wide.rect.x0 + BAR_PAD + longest + TIME_GAP <= wide.track.x0);
+        assert!(wide.track.x1 + TIME_GAP + longest <= wide.rect.x1 - BAR_PAD);
+    }
+
+    #[test]
+    fn a_notice_stays_above_the_time_bar_and_its_label() {
+        let shown = bar(&video(), 1920, 1080, None);
+        let box_bottom = notice_centre(1080, Some(&shown), 1) + 17;
+        assert!(box_bottom <= shown.area(1920).y0 - 4, "{box_bottom}");
+        assert_eq!(notice_centre(1080, None, 1), 1040);
+        assert!(notice_area(1920, 1080, Some(&shown), 1).y0 < notice_area(1920, 1080, None, 1).y0);
     }
 
     #[test]

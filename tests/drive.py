@@ -45,8 +45,14 @@ PICKER_DOWN_Y = 456
 PICKER_OK = (190, 482)
 DIALOG_COLUMNS = 57
 # The section Video at the top of the panel while a video is shown; it moves every row above down.
-VIDEO_ROWS = {"playback": 48, "position": 77, "volume": 106}
-VIDEO_SHIFT = 127
+VIDEO_ROWS = {"playback": 48, "volume": 78}
+VIDEO_SHIFT = 99
+# The time bar at the bottom of the window, which shows with the panel while a video is shown:
+# its height, inner padding and the gap between a time and the track; times use 7 pixels a letter.
+BAR_HEIGHT = 30
+BAR_PAD = 12
+TIME_GAP = 6
+LETTER = 7
 VOLUME_SLIDER_END = CONTROL_X + 70
 MUTE_X = CONTROL_X + 70 + 6 + 10
 TIME_X = CONTROL_X + 20 + 6
@@ -252,9 +258,16 @@ class Viewer:
     def play_button(self):
         return self.at(CONTROL_X + 10, VIDEO_ROWS["playback"])
 
-    def position_slider(self, position):
-        start, end = CONTROL_X + SLIDER_KNOB, CONTENT_RIGHT - SLIDER_KNOB
-        return self.at(round(start + (end - start) * position), VIDEO_ROWS["position"])
+    def bar_top(self):
+        return self.origin[1] + self.height - MARGIN - BAR_HEIGHT
+
+    def time_bar(self, position, letters=4, bar_end=None):
+        """Screen point on the track of the time bar for a position from 0 to 1; `letters` is the
+        length of the longer of its two times, `bar_end` its right edge when the panel shortens it."""
+        right = bar_end if bar_end is not None else self.width - MARGIN
+        start = MARGIN + BAR_PAD + TIME_GAP + letters * LETTER + SLIDER_KNOB
+        end = right - BAR_PAD - TIME_GAP - letters * LETTER - SLIDER_KNOB
+        return (self.origin[0] + round(start + (end - start) * position), self.bar_top() + BAR_HEIGHT // 2)
 
     def volume_slider(self, position):
         start, end = CONTROL_X + SLIDER_KNOB, VOLUME_SLIDER_END - SLIDER_KNOB

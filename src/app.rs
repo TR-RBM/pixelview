@@ -25,7 +25,7 @@ use crate::text::Text;
 use crate::timing::Timing;
 use crate::tone::Adjust;
 use crate::trash;
-use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, List, Picker, Slider, Toggle, Values, VideoValues};
+use crate::ui::{self, Action, Dialog, DialogLayout, Hit, Layout, List, Picker, Slider, TimeBar, Toggle, Values, VideoValues};
 use crate::video;
 
 /// refid: 1
@@ -42,6 +42,8 @@ const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 const NOTICE_TIME: Duration = Duration::from_secs(3);
 const WHEEL_PIXELS_PER_STEP: f64 = 15.0;
 const SEEK_STEP: f64 = 5.0;
+/// refid: 345
+const DRAG_SEEK_GAP: Duration = Duration::from_millis(33);
 const VOLUME_STEP: i64 = 5;
 /// refid: 289
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(10);
@@ -302,6 +304,9 @@ pub struct App {
     help: bool,
     notice: Option<(String, Instant)>,
     seek_drag: Option<f64>,
+    /// refid: 346
+    seek_sent: Option<Instant>,
+    seek_waiting: bool,
     video_frame_new: bool,
 
     redraw_all: bool,
@@ -354,6 +359,8 @@ impl App {
             help: false,
             notice: None,
             seek_drag: None,
+            seek_sent: None,
+            seek_waiting: false,
             video_frame_new: false,
             redraw_all: true,
             redraw_overlays: false,
@@ -754,7 +761,7 @@ impl App {
         let video = self.video()?;
         Some(VideoValues {
             playing: video.playing() && self.slideshow.as_ref().is_none_or(|slideshow| slideshow.paused_after.is_none()),
-            time: self.seek_drag.unwrap_or_else(|| video.time()),
+            time: self.seek_drag.unwrap_or_else(|| video.shown_time()),
             duration: video.duration(),
             volume: self.config.sound.volume,
             mute: self.config.sound.mute,
@@ -784,12 +791,23 @@ impl App {
         Layout::new(&self.values(), self.window_size().0, self.scale())
     }
 
+    fn time_bar(&self, layout: &Layout, values: &Values) -> Option<TimeBar> {
+        let video = values.video.as_ref().filter(|_| self.panel_visible)?;
+        let (width, height) = self.window_size();
+        Some(TimeBar::new(video, width, height, Some(layout.panel), self.scale()))
+    }
+
     fn hit_at(&self, x: f64, y: f64) -> Option<Hit> {
         if let Some((dialog, _)) = &self.dialog {
             let (width, height) = self.window_size();
             return DialogLayout::new(dialog, width, height, self.scale()).hit(x, y);
         }
-        if self.panel_visible { self.layout().hit(x, y) } else { None }
+        if !self.panel_visible {
+            return None;
+        }
+        let values = self.values();
+        let layout = Layout::new(&values, self.window_size().0, self.scale());
+        layout.hit(x, y).or_else(|| self.time_bar(&layout, &values)?.hit(x, y))
     }
 
     fn set_fullscreen(&mut self, on: bool) {
@@ -1076,7 +1094,7 @@ impl App {
                 self.dialog = None;
                 self.redraw_all = true;
             }
-            Hit::Slider(_) | Hit::Panel | Hit::PanelEdge | Hit::Picker | Hit::Dialog => {}
+            Hit::Slider(_) | Hit::TimeBar | Hit::Panel | Hit::PanelEdge | Hit::Picker | Hit::Dialog => {}
         }
         self.redraw_overlays = true;
     }
@@ -1088,21 +1106,38 @@ impl App {
     }
 
     fn drag_slider(&mut self, slider: Slider, x: f64) {
+        if slider == Slider::Position {
+            let values = self.values();
+            let layout = Layout::new(&values, self.window_size().0, self.scale());
+            if let Some(target) = self.time_bar(&layout, &values).and_then(|bar| bar.time_at(x)) {
+                self.seek_drag = Some(target);
+                self.seek_waiting = true;
+                self.send_drag_seek(Instant::now());
+            }
+            self.redraw_overlays = true;
+            return;
+        }
         let Some(position) = self.layout().slider_position(slider, x) else { return };
         match slider {
-            Slider::Position => {
-                if let Some(duration) = self.video().and_then(Playback::duration) {
-                    let target = position * duration;
-                    self.seek_drag = Some(target);
-                    self.video_command(|video| video.seek_to(target));
-                }
-            }
+            Slider::Position => {}
             Slider::Volume => self.set_volume((position * f64::from(crate::config::VOLUME_MAX)).round() as i64),
             Slider::Brightness => self.set_adjust(|adjust| adjust.brightness = ui::position_to_adjust(position)),
             Slider::Contrast => self.set_adjust(|adjust| adjust.contrast = ui::position_to_adjust(position)),
             Slider::Interval => self.set_interval(ui::position_to_interval(position)),
         }
         self.redraw_overlays = true;
+    }
+
+    /// refid: 347
+    fn send_drag_seek(&mut self, now: Instant) -> Option<Instant> {
+        let target = self.seek_drag.filter(|_| self.seek_waiting)?;
+        if let Some(due) = self.seek_sent.map(|sent| sent + DRAG_SEEK_GAP).filter(|due| now < *due) {
+            return Some(due);
+        }
+        self.seek_waiting = false;
+        self.seek_sent = Some(now);
+        self.video_command(|video| video.seek_near(target));
+        None
     }
 
     fn step_slider(&mut self, slider: Slider, steps: i32) {
@@ -1153,6 +1188,10 @@ impl App {
             Drag::Widget(_) | Drag::None => {}
         }
         let hover = self.hit_at(x, y);
+        let on_track = |hit: Option<Hit>| hit == Some(Hit::Slider(Slider::Position));
+        if on_track(hover) || on_track(self.hover) {
+            self.redraw_overlays = true;
+        }
         if hover != self.hover {
             self.hover = hover;
             self.redraw_overlays = true;
@@ -1226,8 +1265,10 @@ impl App {
                 Drag::PanelEdge => self.store_config(),
                 Drag::Slider(_) | Drag::Image | Drag::None => {}
             }
-            if self.seek_drag.take().is_some() {
-                self.redraw_overlays = true;
+            if let Some(target) = self.seek_drag.take() {
+                self.seek_waiting = false;
+                self.seek_sent = None;
+                self.video_command(|video| video.seek_to(target));
             }
             self.pointer_moved(x, y);
         }
@@ -1611,8 +1652,16 @@ impl App {
                 sooner(due);
             }
         }
+        if let Some(due) = self.send_drag_seek(now) {
+            sooner(due);
+        }
         if let Some(until) = self.panel_until.filter(|_| self.panel_visible) {
-            let on_panel = self.pointer.is_some_and(|(x, y)| self.layout().hover_area().contains(x, y));
+            let values = self.values();
+            let layout = Layout::new(&values, self.window_size().0, self.scale());
+            let bar = self.time_bar(&layout, &values);
+            let on_panel = self.pointer.is_some_and(|(x, y)| {
+                layout.hover_area().contains(x, y) || bar.as_ref().is_some_and(|bar| bar.rect.contains(x, y))
+            });
             let held = on_panel || self.picker.is_some() || !matches!(self.drag, Drag::None | Drag::Image);
             if !held && now >= until {
                 self.hide_panel();
@@ -1706,10 +1755,14 @@ impl App {
         let bounds = Rect::new(0, 0, width as i32, height as i32);
 
         let layout = self.panel_visible.then(|| Layout::new(&values, width, scale));
+        let bar = values.video.as_ref().zip(layout.as_ref()).map(|(video, layout)| TimeBar::new(video, width, height, Some(layout.panel), scale));
         let dialog_layout = self.dialog.as_ref().map(|(dialog, _)| DialogLayout::new(dialog, width, height, scale));
         let mut overlays = Rect::default();
         if let Some(layout) = &layout {
             overlays = overlays.union(layout.panel);
+        }
+        if let Some(bar) = &bar {
+            overlays = overlays.union(bar.area(width));
         }
         if let Some(dialog_layout) = &dialog_layout {
             overlays = overlays.union(dialog_layout.rect);
@@ -1718,7 +1771,7 @@ impl App {
             overlays = overlays.union(ui::tooltip_rect(tip, x, y, width as i32, scale));
         }
         if self.notice.is_some() {
-            overlays = overlays.union(ui::notice_area(width, height, scale));
+            overlays = overlays.union(ui::notice_area(width, height, bar.as_ref(), scale));
         }
         if self.help {
             overlays = overlays.union(ui::help_rect(width, height, scale));
@@ -1750,7 +1803,7 @@ impl App {
             ui::draw_message(&mut target, clip, &mut self.text, name, reason, scale);
         }
         if let Some((notice, _)) = &self.notice {
-            ui::draw_notice(&mut target, clip, &mut self.text, notice, scale);
+            ui::draw_notice(&mut target, clip, &mut self.text, notice, bar.as_ref(), scale);
         }
         if self.help {
             ui::draw_help(&mut target, clip, &mut self.text, scale);
@@ -1760,6 +1813,12 @@ impl App {
             Drag::Slider(slider) => Some(Hit::Slider(slider)),
             _ => None,
         };
+        if let Some(bar) = &bar {
+            let dragging = pressed == Some(Hit::Slider(Slider::Position));
+            let on_track = dragging || self.hover == Some(Hit::Slider(Slider::Position));
+            let pointer = self.pointer.filter(|_| on_track).map(|(x, _)| x);
+            bar.draw(&mut target, clip, &mut self.text, pointer, on_track);
+        }
         if let Some(layout) = &layout {
             layout.draw(&mut target, clip, &mut self.text, self.hover, pressed);
         }

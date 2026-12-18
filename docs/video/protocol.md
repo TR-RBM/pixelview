@@ -79,3 +79,10 @@
 /// Degrees clockwise the stored picture is turned to be shown: 0, 90, 180 or 270.
 ```
 
+## refid: 356
+
+```text
+/// An absolute seek that lands on a keyframe near the time: fast, since nothing after the
+    /// keyframe has to be decoded, but up to one keyframe distance away from the time.
+```
+

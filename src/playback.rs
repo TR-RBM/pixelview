@@ -255,6 +255,11 @@ impl Playback {
         self.frame.as_ref().map_or(0.0, |frame| frame.time)
     }
 
+    /// refid: 348
+    pub fn shown_time(&self) -> f64 {
+        self.target.unwrap_or_else(|| self.time())
+    }
+
     pub fn duration(&self) -> Option<f64> {
         self.duration
     }
@@ -307,8 +312,17 @@ impl Playback {
 
     /// refid: 316
     pub fn seek_to(&mut self, seconds: f64) -> Result<(), Error> {
+        self.seek(seconds, Seek::Absolute)
+    }
+
+    /// refid: 349
+    pub fn seek_near(&mut self, seconds: f64) -> Result<(), Error> {
+        self.seek(seconds, Seek::Keyframe)
+    }
+
+    fn seek(&mut self, seconds: f64, mode: Seek) -> Result<(), Error> {
         let target = seconds.clamp(0.0, self.duration.unwrap_or(f64::INFINITY));
-        self.command(|video| video.seek(target, Seek::Absolute))?;
+        self.command(|video| video.seek(target, mode))?;
         self.target = Some(target);
         self.ended = self.duration.is_some_and(|duration| target >= duration);
         Ok(())
