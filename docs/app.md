@@ -207,27 +207,46 @@
 /// A fitted video, also one whose height binds or that is turned, is drawn from a frame of its
     /// shown size at scale 1, so that the frame is copied, not averaged.
 ```
-
-## refid: 345
+## refid: 356
 
 ```text
-/// The shortest time between two keyframe seeks while the time bar is dragged. It keeps a pointer
-/// that reports a thousand moves a second from filling the helper's command pipe; one frame of a
-/// 30 frames/s video, since the picture cannot follow faster than a keyframe decodes. Wrong if a
-/// keyframe seek takes much less, then the picture lags the pointer more than it must.
+/// A drag on the time bar. The video pauses while it lasts and plays again on release if it
+/// played before. One exact seek is on its way at a time; the target of the pointer waits until
+/// the frame of that seek has arrived, so that each seek ends with a frame instead of being
+/// overtaken by the next.
 ```
 
-## refid: 346
+## refid: 357
 
 ```text
-/// When the last keyframe seek of a drag on the time bar was sent, and whether a newer target
-    /// waits for DRAG_SEEK_GAP to pass.
+/// The drag on the time bar, if it belongs to the video shown now; a drag that outlived its
+    /// video is dropped.
 ```
 
-## refid: 347
+## refid: 358
 
 ```text
-/// Sends the waiting drag target as a keyframe seek once DRAG_SEEK_GAP has passed since the
-    /// last one; returns when to try again otherwise.
+/// Sends the waiting target of the drag once the last seek has its frame; returns when its wait
+    /// ends at the latest otherwise.
+```
+
+## refid: 359
+
+```text
+/// Ends a drag on the time bar: the last target is sent if it waits, and the video plays again
+    /// if it played before the drag and has not reached its end.
+```
+
+## refid: 360
+
+```text
+/// The window lost the focus, for example to another tag or a minimise while the button was
+    /// held, so no release may come: the drag ends here as a release would end it, without a click.
+```
+
+## refid: 361
+
+```text
+// A drag on the time bar holds the slideshow, also at the end of the video.
 ```
 

@@ -1,7 +1,7 @@
 //! refid: 300
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::config::{Sound, VOLUME_MAX};
 use crate::frame::Frame;
@@ -41,6 +41,9 @@ impl Shown {
 /// refid: 338
 const TARGET_REACHED: f64 = 0.5;
 
+/// refid: 362
+const SEEK_PATIENCE: Duration = Duration::from_secs(2);
+
 #[derive(Default, Clone, Copy, PartialEq, Debug)]
 pub struct Update {
     pub frame: bool,
@@ -59,7 +62,7 @@ pub struct Playback {
     paused: bool,
     ended: bool,
     /// refid: 339
-    target: Option<f64>,
+    target: Option<(f64, Instant)>,
     /// refid: 340
     resume: Option<(f64, bool)>,
     failure: Option<Error>,
@@ -146,7 +149,7 @@ impl Playback {
                             self.play()?;
                         }
                     }
-                    if self.target.is_some_and(|target| (frame.time - target).abs() < TARGET_REACHED) {
+                    if self.target.is_some_and(|(target, _)| (frame.time - target).abs() < TARGET_REACHED) {
                         self.target = None;
                     }
                     self.frame = Some(frame);
@@ -257,7 +260,21 @@ impl Playback {
 
     /// refid: 348
     pub fn shown_time(&self) -> f64 {
-        self.target.unwrap_or_else(|| self.time())
+        self.live_target().unwrap_or_else(|| self.time())
+    }
+
+    fn live_target(&self) -> Option<f64> {
+        self.target.filter(|(_, sent)| sent.elapsed() < SEEK_PATIENCE).map(|(target, _)| target)
+    }
+
+    /// refid: 363
+    pub fn seeking(&self) -> bool {
+        self.live_target().is_some()
+    }
+
+    /// refid: 364
+    pub fn seek_deadline(&self) -> Option<Instant> {
+        self.target.map(|(_, sent)| sent + SEEK_PATIENCE).filter(|deadline| Instant::now() < *deadline)
     }
 
     pub fn duration(&self) -> Option<f64> {
@@ -307,23 +324,14 @@ impl Playback {
 
     /// refid: 343
     pub fn seek_by(&mut self, seconds: f64) -> Result<(), Error> {
-        self.seek_to(self.target.unwrap_or_else(|| self.time()) + seconds)
+        self.seek_to(self.live_target().unwrap_or_else(|| self.time()) + seconds)
     }
 
     /// refid: 316
     pub fn seek_to(&mut self, seconds: f64) -> Result<(), Error> {
-        self.seek(seconds, Seek::Absolute)
-    }
-
-    /// refid: 349
-    pub fn seek_near(&mut self, seconds: f64) -> Result<(), Error> {
-        self.seek(seconds, Seek::Keyframe)
-    }
-
-    fn seek(&mut self, seconds: f64, mode: Seek) -> Result<(), Error> {
         let target = seconds.clamp(0.0, self.duration.unwrap_or(f64::INFINITY));
-        self.command(|video| video.seek(target, mode))?;
-        self.target = Some(target);
+        self.command(|video| video.seek(target, Seek::Absolute))?;
+        self.target = Some((target, Instant::now()));
         self.ended = self.duration.is_some_and(|duration| target >= duration);
         Ok(())
     }

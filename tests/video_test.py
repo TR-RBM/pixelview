@@ -225,12 +225,29 @@ def panel_part(session):
     session.expect(frozen(viewer, 0.8), "frames came after the button Pause")
     session.shot("panel-paused")
     time_bar_steps(session)
-    viewer.move("pointer to Play", *viewer.play_button())
-    viewer.step("button Play", "click", "1")
-    session.expect(not frozen(viewer, 0.5), "the button Play did not play the video")
+    viewer.move("pointer to the play button of the time bar", *viewer.bar_button())
+    time.sleep(0.8)
+    session.shot("time-bar-tooltip")
+    viewer.step("time bar button Play", "click", "1")
+    session.expect(not frozen(viewer, 0.5), "the play button of the time bar did not play the video")
+    viewer.step("time bar button Pause", "click", "1")
+    time.sleep(0.2)
+    session.expect(frozen(viewer, 0.5), "the pause button of the time bar did not pause the video")
+    viewer.step("time bar button Play again", "click", "1")
+    session.expect(not frozen(viewer, 0.5), "the play button of the time bar did not play again")
     x, y = viewer.time_bar(0.25)
     viewer.move("pointer to the time bar at 25 % (playing)", x, y)
     effect(session, "click the time bar at 25 % (playing)", lambda t: 14.4 <= t <= 15.6, "click", "1")
+    session.expect(not frozen(viewer, 0.5), "the video did not play on after a click on the time bar")
+    x0, y0 = viewer.time_bar(0.4)
+    x1, _ = viewer.time_bar(0.6)
+    viewer.step("drag the time bar while playing (press)", "mousedown", "1")
+    for index in range(1, 5):
+        viewer.step("drag the time bar while playing", "mousemove", str(x0 + (x1 - x0) * index // 4), str(y0), settle=0.05)
+    time.sleep(0.4)
+    session.expect(frozen(viewer, 0.8), "the video played on while the time bar was held")
+    effect(session, "release the time bar at 60 % (it was playing)", lambda t: 36.0 <= t <= 37.0, "mouseup", "1")
+    session.expect(not frozen(viewer, 0.5), "the video did not play again after the drag")
     viewer.move("pointer to the volume slider", *viewer.volume_slider(0.3))
     viewer.step("click Volume at 30 %", "click", "1")
     session.expect(config_sound(session).get("volume") == volume_at(0.3), "Volume slider at 30 %: stored {}".format(config_sound(session)))
@@ -281,10 +298,11 @@ def time_bar_steps(session):
     viewer.step("drag the time bar (press)", "mousedown", "1")
     for index in range(1, 6):
         viewer.step("drag the time bar", "mousemove", str(x0 + (x1 - x0) * index // 6), str(y0), settle=0.05)
-    # Keyframes of the looped test video lie 2.6 to 4 s apart, so a keyframe seek to 12 s lands within 4 s of it.
-    effect(session, "drag the time bar to 20 %", lambda t: 8.0 <= t <= 12.6, "mousemove", str(x1), str(y0))
+    # The pointer rests at 20 %, so the seek that waited for the last frame lands exactly on 12 s.
+    effect(session, "drag the time bar to 20 %", lambda t: 11.9 <= t <= 12.1, "mousemove", str(x1), str(y0))
     session.shot("time-bar-drag")
-    effect(session, "release the time bar at 20 %", lambda t: 11.4 <= t <= 12.6, "mouseup", "1")
+    viewer.step("release the time bar at 20 %", "mouseup", "1")
+    session.expect(frozen(viewer, 0.5), "the paused video played after the drag")
     seen = len(viewer.events)
     viewer.wheel("wheel up on the time bar", True)
     frame = wait_frame(viewer, seen, lambda t: t >= 16.4)
@@ -298,6 +316,106 @@ def time_bar_steps(session):
     session.changed("time-bar-held-before", box)
     time.sleep(2.5)
     session.expect(not session.changed("time-bar-held", box), "the time bar hid while the pointer rested on it")
+
+
+def sparse_video(session):
+    """30 s with one frame every 2 s, so that no frame lies within 0.5 s of most seek targets."""
+    video = session.work / "sparse.mp4"
+    if not video.exists():
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=0.5",
+                        "-t", "30", "-pix_fmt", "yuv420p", "-c:v", "libx264", str(video)], check=True, timeout=60)
+    return video
+
+
+def bar_cases_part(session):
+    """Cases of the time bar found by a review: a file switch during a drag, a slideshow held at the
+    end, a release the window never gets, and a video whose frames lie 2 s apart."""
+    folder = session.work / "bar-switch"
+    folder.mkdir()
+    for name in ("a.mp4", "b.mp4"):
+        shutil.copy(long_video(session), folder / name)
+    viewer = session.start([str(folder / "a.mp4")])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.5)
+    viewer.key("key Space (pause a.mp4)", "space")
+    x, y = viewer.time_bar(0.5)
+    viewer.move("pointer to the time bar (a.mp4)", x - 5, y)
+    viewer.move("pointer onto the time bar at 50 % (a.mp4)", x, y)
+    viewer.step("press on the time bar at 50 % (a.mp4)", "mousedown", "1")
+    seen = len(viewer.events)
+    viewer.key("key D while the button is held (to b.mp4)", "d")
+    session.expect(viewer.wait_event("image", start=seen, timeout=10.0) is not None, "b.mp4 was not shown")
+    time.sleep(1.0)
+    seen = len(viewer.events)
+    viewer.step("release the time bar (b.mp4)", "mouseup", "1")
+    time.sleep(0.8)
+    times = [round(frame[1], 2) for frame in video_frames(viewer, seen)]
+    session.expect(times and max(times) < 10.0, "b.mp4 jumped to the drag target of a.mp4 on release: {}".format(times[-4:]))
+    viewer.close()
+
+    folder = session.work / "bar-slideshow"
+    folder.mkdir()
+    for name in ("a.mp4", "b.mp4", "c.mp4"):
+        shutil.copy(short_video(session, 4), folder / name)
+    config = 'sort_by = "name"\n[window]\nfullscreen = true\n[slideshow]\ninterval_ms = 1000\nrepeat = false\n'
+    viewer = session.start([str(folder / "a.mp4")], config)
+    viewer.wait_event("image", timeout=20.0)
+    viewer.key("key F5 (slideshow of three videos)", "F5")
+    x, y = viewer.time_bar(1.0)
+    viewer.move("pointer to the time bar (slideshow)", x - 5, y)
+    viewer.move("pointer onto the end of the time bar (slideshow)", x, y)
+    viewer.step("press on the end of the time bar (slideshow)", "mousedown", "1")
+    seen = len(viewer.events)
+    time.sleep(2.5)
+    session.expect(viewer.wait_event("image", start=seen, timeout=0.1) is None, "the slideshow went on while the time bar was held")
+    viewer.step("release the end of the time bar (slideshow)", "mouseup", "1")
+    session.expect(viewer.wait_event("image", start=seen, timeout=5.0) is not None, "the slideshow did not go on after the release at the end")
+    viewer.close()
+
+    viewer = session.start([str(long_video(session))])
+    viewer.wait_event("image", timeout=20.0)
+    time.sleep(0.5)
+    viewer.key("key Space (pause, lost release)", "space")
+    x, y = viewer.time_bar(0.5)
+    viewer.move("pointer to the time bar (lost release)", x - 5, y)
+    viewer.move("pointer onto the time bar at 50 % (lost release)", x, y)
+    viewer.step("press on the time bar at 50 % (lost release)", "mousedown", "1")
+    window = viewer.window_id()
+    viewer.xdotool("windowunmap", window)
+    time.sleep(0.3)
+    viewer.xdotool("mouseup", "1")
+    viewer.xdotool("windowmap", window)
+    time.sleep(1.0)
+    seen = len(viewer.events)
+    left, _ = viewer.time_bar(0.2)
+    centre_y = viewer.origin[1] + viewer.height // 2
+    viewer.move("pointer moves after the lost release", left, centre_y)
+    viewer.move("pointer moves after the lost release", left + 20, centre_y + 20)
+    viewer.step("click on the image after the lost release", "click", "1")
+    time.sleep(0.8)
+    times = [round(frame[1], 2) for frame in video_frames(viewer, seen)]
+    session.expect(all(time_ >= 25.0 for time_ in times), "pointer moves after a lost release still seeked: {}".format(times))
+    viewer.close()
+
+    viewer = session.start([str(sparse_video(session))])
+    viewer.wait_event("image", timeout=20.0)
+    sparse_start = len(viewer.events)
+    time.sleep(0.5)
+    viewer.key("key Space (pause the sparse video)", "space")
+    # 35 % is 10.5 s, at least 0.5 s from every frame, so no frame ever reaches the seek's target.
+    x, y = viewer.time_bar(0.35)
+    viewer.move("pointer to the time bar (sparse video)", x - 5, y)
+    viewer.move("pointer onto the time bar at 35 % (sparse video)", x, y)
+    viewer.step("click the time bar at 35 % (sparse video)", "click", "1")
+    time.sleep(0.5)
+    viewer.key("key Space (play the sparse video from 10.5 s)", "space")
+    time.sleep(5.5)
+    viewer.key("key Space (pause the sparse video near 16 s)", "space")
+    time.sleep(0.5)
+    # Paused on frame 14 or 16, a jump of 5 s shows frame 20 or 22; from the old target 10.5 s it would show 16.
+    effect(session, "key Shift+Right (sparse video, 6 s after a seek, paused)", lambda t: t >= 19.9, "key", "shift+Right")
+    note(session, "sparse frames: {}".format([round(frame[1], 2) for frame in video_frames(viewer, sparse_start)]))
+    viewer.close()
 
 
 def end_part(session):
@@ -772,6 +890,7 @@ def main():
         "errors": (errors_part,),
         "delete": (delete_part,),
         "burst": (seek_burst_part,),
+        "bar-cases": (bar_cases_part,),
         "trash-failure": (trash_failure_part,),
         "rotation": (rotation_part,),
         "slideshow-video": (slideshow_video_part,),

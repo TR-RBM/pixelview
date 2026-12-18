@@ -150,14 +150,28 @@
 ## refid: 348
 
 ```text
-/// The time a seek is on its way to, else the time of the shown frame, so that the time bar
-    /// does not jump back between a seek and its first frame.
+/// The time a seek is on its way to, while it waits for its frame (at most SEEK_PATIENCE), else
+    /// the time of the shown frame, so that the time bar does not jump back between a seek and its
+    /// first frame.
 ```
-
-## refid: 349
+## refid: 362
 
 ```text
-/// Seeks to the keyframe near `seconds`, for a picture that follows the pointer while the time
-    /// bar is dragged; an exact seek_to on release then lands on the time itself.
+/// How long a seek's target counts as the time shown and as the start of the next relative seek
+/// when no frame near it arrives. Longer than the slowest exact seek measured (4K, about 0.5 s), so
+/// that a seek is not given up while mpv still decodes towards it; it ends the wait for videos whose
+/// frames lie further apart than TARGET_REACHED, which never send a frame near the target.
+```
+
+## refid: 363
+
+```text
+/// Whether a seek still waits for its first frame.
+```
+
+## refid: 364
+
+```text
+/// When the wait for the frame of the last seek ends at the latest.
 ```
 

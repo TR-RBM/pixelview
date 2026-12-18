@@ -100,8 +100,8 @@
 ## refid: 354
 
 ```text
-/// Draws the bar; `pointer` is the x of the pointer while it rests on the track or drags it,
-    /// for the time label above that place.
+/// Draws the bar; `pointer` is the x of the pointer, for the time label above that place while
+    /// the pointer rests on the track or drags it.
 ```
 
 ## refid: 355
@@ -109,5 +109,18 @@
 ```text
 /// The middle of the notice: 40 above the window's bottom edge, or, while the time bar shows, so
 /// high that the notice box (half its height is 17) keeps a gap of 4 above the bar's time label.
+```
+
+## refid: 365
+
+```text
+/// The button of the time bar, apart from Play and Pause of the panel so that only the one
+    /// under the pointer lights up.
+```
+
+## refid: 366
+
+```text
+/// Below the pointer, or above it where the window ends below, as for the button of the time bar.
 ```
 

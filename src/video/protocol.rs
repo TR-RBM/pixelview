@@ -10,8 +10,6 @@ pub const PIXEL_BYTES: usize = 4;
 pub enum Seek {
     Absolute,
     Relative,
-    /// refid: 356
-    Keyframe,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,7 +101,6 @@ impl Command {
             Command::Pause => "pause\n".into(),
             Command::Seek { seconds, mode: Seek::Absolute } => format!("seek {seconds} absolute\n"),
             Command::Seek { seconds, mode: Seek::Relative } => format!("seek {seconds} relative\n"),
-            Command::Seek { seconds, mode: Seek::Keyframe } => format!("seek {seconds} keyframe\n"),
             Command::StepForward => "step forward\n".into(),
             Command::StepBack => "step back\n".into(),
             Command::Volume(percent) => format!("volume {percent}\n"),
@@ -122,7 +119,6 @@ impl Command {
             ["pause"] => Command::Pause,
             ["seek", seconds, "absolute"] => Command::Seek { seconds: seconds.parse().ok()?, mode: Seek::Absolute },
             ["seek", seconds, "relative"] => Command::Seek { seconds: seconds.parse().ok()?, mode: Seek::Relative },
-            ["seek", seconds, "keyframe"] => Command::Seek { seconds: seconds.parse().ok()?, mode: Seek::Keyframe },
             ["step", "forward"] => Command::StepForward,
             ["step", "back"] => Command::StepBack,
             ["volume", percent] => Command::Volume(percent.parse().ok()?),
@@ -211,7 +207,6 @@ mod tests {
             Command::Pause,
             Command::Seek { seconds: 5.25, mode: Seek::Absolute },
             Command::Seek { seconds: -2.0, mode: Seek::Relative },
-            Command::Seek { seconds: 7.5, mode: Seek::Keyframe },
             Command::StepForward,
             Command::StepBack,
             Command::Volume(55.5),

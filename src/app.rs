@@ -42,8 +42,6 @@ const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 const NOTICE_TIME: Duration = Duration::from_secs(3);
 const WHEEL_PIXELS_PER_STEP: f64 = 15.0;
 const SEEK_STEP: f64 = 5.0;
-/// refid: 345
-const DRAG_SEEK_GAP: Duration = Duration::from_millis(33);
 const VOLUME_STEP: i64 = 5;
 /// refid: 289
 const FIRST_FRAME_WAIT: Duration = Duration::from_secs(10);
@@ -244,6 +242,14 @@ struct Slideshow {
     paused_after: Option<Duration>,
 }
 
+/// refid: 356
+struct Scrub {
+    path: PathBuf,
+    resume: bool,
+    target: Option<f64>,
+    waiting: bool,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Drag {
     None,
@@ -303,10 +309,7 @@ pub struct App {
     dialog: Option<(Dialog, PathBuf)>,
     help: bool,
     notice: Option<(String, Instant)>,
-    seek_drag: Option<f64>,
-    /// refid: 346
-    seek_sent: Option<Instant>,
-    seek_waiting: bool,
+    scrub: Option<Scrub>,
     video_frame_new: bool,
 
     redraw_all: bool,
@@ -358,9 +361,7 @@ impl App {
             dialog: None,
             help: false,
             notice: None,
-            seek_drag: None,
-            seek_sent: None,
-            seek_waiting: false,
+            scrub: None,
             video_frame_new: false,
             redraw_all: true,
             redraw_overlays: false,
@@ -760,8 +761,11 @@ impl App {
     fn video_values(&self) -> Option<VideoValues> {
         let video = self.video()?;
         Some(VideoValues {
-            playing: video.playing() && self.slideshow.as_ref().is_none_or(|slideshow| slideshow.paused_after.is_none()),
-            time: self.seek_drag.unwrap_or_else(|| video.shown_time()),
+            playing: match self.scrub.as_ref().filter(|scrub| Some(scrub.path.as_path()) == self.video_path()) {
+                Some(scrub) => scrub.resume,
+                None => video.playing() && self.slideshow.as_ref().is_none_or(|slideshow| slideshow.paused_after.is_none()),
+            },
+            time: self.scrub.as_ref().filter(|scrub| Some(scrub.path.as_path()) == self.video_path()).and_then(|scrub| scrub.target).unwrap_or_else(|| video.shown_time()),
             duration: video.duration(),
             volume: self.config.sound.volume,
             mute: self.config.sound.mute,
@@ -1037,8 +1041,8 @@ impl App {
         match hit {
             Hit::Toggle(toggle) => self.toggle(toggle),
             Hit::Action(action) => self.act(action),
-            Hit::Play => self.play_video(),
-            Hit::Pause => self.pause_video(),
+            Hit::Play | Hit::BarPlay => self.play_video(),
+            Hit::Pause | Hit::BarPause => self.pause_video(),
             Hit::Mute => {
                 self.toggle_mute();
             }
@@ -1109,10 +1113,11 @@ impl App {
         if slider == Slider::Position {
             let values = self.values();
             let layout = Layout::new(&values, self.window_size().0, self.scale());
-            if let Some(target) = self.time_bar(&layout, &values).and_then(|bar| bar.time_at(x)) {
-                self.seek_drag = Some(target);
-                self.seek_waiting = true;
-                self.send_drag_seek(Instant::now());
+            let target = self.time_bar(&layout, &values).and_then(|bar| bar.time_at(x));
+            if let (Some(scrub), Some(target)) = (self.scrub(), target) {
+                scrub.target = Some(target);
+                scrub.waiting = true;
+                self.send_scrub_seek();
             }
             self.redraw_overlays = true;
             return;
@@ -1128,16 +1133,56 @@ impl App {
         self.redraw_overlays = true;
     }
 
-    /// refid: 347
-    fn send_drag_seek(&mut self, now: Instant) -> Option<Instant> {
-        let target = self.seek_drag.filter(|_| self.seek_waiting)?;
-        if let Some(due) = self.seek_sent.map(|sent| sent + DRAG_SEEK_GAP).filter(|due| now < *due) {
-            return Some(due);
+    fn video_path(&self) -> Option<&Path> {
+        self.image().filter(|image| image.video.is_some()).map(|image| image.path.as_path())
+    }
+
+    /// refid: 357
+    fn scrub(&mut self) -> Option<&mut Scrub> {
+        let current = self.video_path().map(Path::to_path_buf);
+        if self.scrub.as_ref().is_some_and(|scrub| Some(&scrub.path) != current.as_ref()) {
+            self.scrub = None;
+            if self.drag == Drag::Slider(Slider::Position) {
+                self.drag = Drag::None;
+            }
         }
-        self.seek_waiting = false;
-        self.seek_sent = Some(now);
-        self.video_command(|video| video.seek_near(target));
+        self.scrub.as_mut()
+    }
+
+    fn start_scrub(&mut self) {
+        let Some(path) = self.video_path().map(Path::to_path_buf) else { return };
+        let resume = self.video_values().is_some_and(|video| video.playing);
+        if resume {
+            self.video_command(Playback::pause);
+        }
+        self.scrub = Some(Scrub { path, resume, target: None, waiting: false });
+    }
+
+    /// refid: 358
+    fn send_scrub_seek(&mut self) -> Option<Instant> {
+        let target = self.scrub().filter(|scrub| scrub.waiting)?.target?;
+        if let Some(video) = self.video().filter(|video| video.seeking()) {
+            return video.seek_deadline();
+        }
+        if let Some(scrub) = self.scrub.as_mut() {
+            scrub.waiting = false;
+        }
+        self.video_command(|video| video.seek_to(target));
         None
+    }
+
+    /// refid: 359
+    fn end_scrub(&mut self) {
+        let Some(scrub) = self.scrub().map(|scrub| (scrub.target.filter(|_| scrub.waiting), scrub.resume)) else { return };
+        self.scrub = None;
+        let (target, resume) = scrub;
+        if let Some(target) = target {
+            self.video_command(|video| video.seek_to(target));
+        }
+        if resume && self.video().is_some_and(|video| !video.ended()) {
+            self.video_command(Playback::play);
+        }
+        self.redraw_overlays = true;
     }
 
     fn step_slider(&mut self, slider: Slider, steps: i32) {
@@ -1215,6 +1260,17 @@ impl App {
         self.redraw_overlays = true;
     }
 
+    /// refid: 360
+    fn drag_lost(&mut self) {
+        match std::mem::replace(&mut self.drag, Drag::None) {
+            Drag::None => return,
+            Drag::PanelEdge => self.store_config(),
+            Drag::Slider(_) | Drag::Image | Drag::Widget(_) => {}
+        }
+        self.end_scrub();
+        self.redraw_overlays = true;
+    }
+
     fn pointer_left(&mut self) {
         self.pointer = None;
         if self.drag != Drag::None {
@@ -1242,6 +1298,9 @@ impl App {
             self.tooltip_due = None;
             self.drag = match hit {
                 Some(Hit::Slider(slider)) => {
+                    if slider == Slider::Position {
+                        self.start_scrub();
+                    }
                     self.drag_slider(slider, x);
                     Drag::Slider(slider)
                 }
@@ -1265,11 +1324,7 @@ impl App {
                 Drag::PanelEdge => self.store_config(),
                 Drag::Slider(_) | Drag::Image | Drag::None => {}
             }
-            if let Some(target) = self.seek_drag.take() {
-                self.seek_waiting = false;
-                self.seek_sent = None;
-                self.video_command(|video| video.seek_to(target));
-            }
+            self.end_scrub();
             self.pointer_moved(x, y);
         }
     }
@@ -1652,7 +1707,7 @@ impl App {
                 sooner(due);
             }
         }
-        if let Some(due) = self.send_drag_seek(now) {
+        if let Some(due) = self.send_scrub_seek() {
             sooner(due);
         }
         if let Some(until) = self.panel_until.filter(|_| self.panel_visible) {
@@ -1717,10 +1772,12 @@ impl App {
         if let Some(slideshow) = &self.slideshow {
             if slideshow.paused_after.is_none() && self.pending_path.is_none() {
                 let due = slideshow.shown_at + self.interval();
-                let animation_runs = self.image().is_some_and(|image| match &image.video {
-                    Some(video) => !video.ended(),
-                    None => (image.animated() || image.loading) && !image.played_once,
-                });
+                // refid: 361
+                let animation_runs = self.scrub.is_some()
+                    || self.image().is_some_and(|image| match &image.video {
+                        Some(video) => !video.ended(),
+                        None => (image.animated() || image.loading) && !image.played_once,
+                    });
                 if now >= due && !animation_runs {
                     self.advance_slideshow();
                     if let Some(slideshow) = &self.slideshow {
@@ -1768,7 +1825,7 @@ impl App {
             overlays = overlays.union(dialog_layout.rect);
         }
         if let Some((tip, x, y)) = self.tooltip {
-            overlays = overlays.union(ui::tooltip_rect(tip, x, y, width as i32, scale));
+            overlays = overlays.union(ui::tooltip_rect(tip, x, y, (width as i32, height as i32), scale));
         }
         if self.notice.is_some() {
             overlays = overlays.union(ui::notice_area(width, height, bar.as_ref(), scale));
@@ -1814,10 +1871,7 @@ impl App {
             _ => None,
         };
         if let Some(bar) = &bar {
-            let dragging = pressed == Some(Hit::Slider(Slider::Position));
-            let on_track = dragging || self.hover == Some(Hit::Slider(Slider::Position));
-            let pointer = self.pointer.filter(|_| on_track).map(|(x, _)| x);
-            bar.draw(&mut target, clip, &mut self.text, pointer, on_track);
+            bar.draw(&mut target, clip, &mut self.text, self.pointer.map(|(x, _)| x), self.hover, pressed);
         }
         if let Some(layout) = &layout {
             layout.draw(&mut target, clip, &mut self.text, self.hover, pressed);
@@ -1994,6 +2048,7 @@ impl ApplicationHandler for App {
                 self.pointer_moved(position.x, position.y);
             }
             WindowEvent::CursorLeft { .. } => self.pointer_left(),
+            WindowEvent::Focused(false) => self.drag_lost(),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 self.timing.input("button");
                 self.button(state == ElementState::Pressed);
