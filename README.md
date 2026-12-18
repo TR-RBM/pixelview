@@ -4,17 +4,17 @@
 ![Last commit](https://img.shields.io/github/last-commit/TR-RBM/pixelview)
 ![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-pixelview is an image viewer for Linux. It draws on the CPU and opens JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF and ICO files.
+pixelview is an image and video viewer for Linux. It draws on the CPU and opens JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF and ICO files. With libmpv installed, it also plays MP4, MKV, WebM, MOV, AVI, MPEG, OGV, WMV and FLV videos.
 
 ![pixelview shows a picture in fullscreen mode, with the settings panel at the top right](assets/screenshot.png)
 
 ## Install
 
-The build needs Rust and the library dav1d (Arch Linux: `pacman -S dav1d`). These commands build pixelview, install it to `~/.local/bin` and add it to the programs that file managers offer for images.
+The build needs Rust and the library dav1d (Arch Linux: `pacman -S dav1d`). Videos need libmpv at run time (Arch Linux: `pacman -S mpv`). These commands build pixelview and its video helper, install both to `~/.local/bin` and add pixelview to the programs that file managers offer for images and videos.
 
 ```
 cargo build --release
-install -m 755 target/release/pixelview ~/.local/bin/pixelview
+install -m 755 target/release/pixelview target/release/pixelview-video ~/.local/bin/
 install -m 644 pixelview.desktop ~/.local/share/applications/pixelview.desktop
 ```
 
@@ -29,19 +29,22 @@ pixelview FILE
 
 | Key | Action |
 |---|---|
-| <kbd>Right Arrow</kbd>, <kbd>D</kbd>, <kbd>W</kbd> | Show the next image of the folder |
-| <kbd>Left Arrow</kbd>, <kbd>A</kbd>, <kbd>S</kbd> | Show the previous image of the folder |
+| <kbd>Right Arrow</kbd>, <kbd>D</kbd>, <kbd>W</kbd> | Show the next image or video of the folder |
+| <kbd>Left Arrow</kbd>, <kbd>A</kbd>, <kbd>S</kbd> | Show the previous image or video of the folder |
 | Mouse wheel, <kbd>+</kbd>, <kbd>-</kbd> | Zoom in or out |
 | Drag with the left mouse button | Move the image |
 | <kbd>C</kbd> | Fit the image to the window |
 | <kbd>R</kbd> | Rotate the image to the right |
 | <kbd>Shift</kbd>+<kbd>R</kbd> | Rotate the image to the left |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save rotation, adjustments and effects to the file |
-| <kbd>Delete</kbd> | Move the image to the trash and show the next image |
+| <kbd>Delete</kbd> | Move the image or video to the trash and show the next one |
 | <kbd>F5</kbd> | Start or stop the slideshow |
-| <kbd>Space</kbd> | Pause or continue the slideshow or an animation |
-| <kbd>,</kbd> | Show the previous frame of an animation |
-| <kbd>.</kbd> | Show the next frame of an animation |
+| <kbd>Space</kbd> | Pause or continue the slideshow, an animation or a video |
+| <kbd>,</kbd> | Show the previous frame of an animation or a video |
+| <kbd>.</kbd> | Show the next frame of an animation or a video |
+| <kbd>Shift</kbd>+<kbd>Left Arrow</kbd>, <kbd>Shift</kbd>+<kbd>Right Arrow</kbd> | Jump 5 seconds back or forward in a video |
+| <kbd>Up Arrow</kbd>, <kbd>Down Arrow</kbd> | Turn the sound of a video up or down |
+| <kbd>M</kbd> | Mute the sound of a video or turn it on again |
 | <kbd>F11</kbd> | Switch fullscreen mode on or off |
 | <kbd>H</kbd> | Show or hide the keyboard shortcuts |
 | <kbd>Escape</kbd> | Quit |
@@ -51,20 +54,20 @@ pixelview FILE
 
 ## Settings
 
-Move the mouse pointer to show the settings panel. The panel hides after 2 seconds without a movement, unless the pointer is on it.
+Move the mouse pointer to show the settings panel. The panel hides after 2 seconds without a movement, unless the pointer is on it. While a video is shown, the panel begins with the section Video: play and pause, the position in the video and the volume.
 
 pixelview stores the settings and the window state in `$XDG_CONFIG_HOME/pixelview/config.toml` (default `~/.config/pixelview/config.toml`).
 
 ## Icons
 
-![The 31 icons of the settings panel](assets/icons-overview.png)
+![The 38 icons of the settings panel](assets/icons-overview.png)
 
 The icons of the settings panel are the PNG files in `assets/icons`, each 16 x 16 pixels. To change an icon, edit its file and build pixelview again.
 
 ## Test
 
 > [!CAUTION]
-> The scripts `check_view.py`, `input_test.py` and `measure.py` move the mouse pointer and press keys on the X display they are given. Give them a test display, not the desktop you work on.
+> The scripts `check_view.py`, `input_test.py`, `measure.py` and `video_test.py` move the mouse pointer and press keys on the X display they are given. Give them a test display, not the desktop you work on.
 
 <details>
 <summary>Run the unit tests and the tests with simulated input</summary>
@@ -89,6 +92,15 @@ Then run the scripts with the program and the display:
 python3 tests/check_view.py target/release/pixelview :99
 python3 tests/input_test.py target/release/pixelview :99
 python3 tests/measure.py target/release/pixelview :99
+```
+
+The video tests need ffmpeg and libmpv. They play the test videos without sound:
+
+```
+tests/make_videos.sh
+cargo build --release
+cargo test --release video:: -- --ignored --test-threads=1
+python3 tests/video_test.py target/release/pixelview :99
 ```
 
 </details>

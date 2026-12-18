@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=pixelview
-GenericName=Image Viewer
-Comment=View images
+GenericName=Image and Video Viewer
+Comment=View images and play videos
 Exec=pixelview %f
 Terminal=false
 Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
-MimeType=image/jpeg;image/png;image/gif;image/webp;image/bmp;image/x-bmp;image/tiff;image/avif;image/vnd.microsoft.icon;image/x-icon;
+MimeType=image/jpeg;image/png;image/gif;image/webp;image/bmp;image/x-bmp;image/tiff;image/avif;image/vnd.microsoft.icon;image/x-icon;video/mp4;video/matroska;video/x-matroska;video/webm;video/quicktime;video/vnd.avi;video/x-msvideo;video/mpeg;video/mp2t;video/ogg;video/x-ms-wmv;video/x-flv;
 StartupWMClass=pixelview
