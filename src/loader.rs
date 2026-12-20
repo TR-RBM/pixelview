@@ -136,8 +136,19 @@ fn compact(mut frame: Frame) -> Frame {
         return frame;
     }
     let pixels = frame.data.len() / 4;
-    for index in 0..pixels {
-        frame.data.copy_within(index * 4..index * 4 + 3, index * 3);
+    let data = frame.data.as_mut_slice();
+    // Two pixels at a time move from byte 8p to byte 6p, as one word whose last two bytes the next
+    // pair overwrites. The word ends at 6p + 8, before the next pair to read at 8p + 8.
+    for pair in 0..pixels / 2 {
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&data[pair * 8..][..8]);
+        let word = u64::from_le_bytes(bytes);
+        let packed = (word & 0x00FF_FFFF) | ((word >> 8) & 0xFFFF_FF00_0000);
+        data[pair * 6..][..8].copy_from_slice(&packed.to_le_bytes());
+    }
+    if pixels % 2 == 1 {
+        let last = pixels - 1;
+        data.copy_within(last * 4..last * 4 + 3, last * 3);
     }
     frame.data.truncate(pixels * 3);
     frame.data.shrink_to_fit();
