@@ -1,10 +1,10 @@
 use std::fs::File;
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use dav1d::pixel::{MatrixCoefficients, YUVRange};
 use dav1d::{PixelLayout, PlanarImageComponent};
-use mp4parse::{CodecType, SampleEntry, Track, TrackType};
+use mp4parse::{CodecType, Feature, ParseStrictness, SampleEntry, Track, TrackType};
 
 use crate::avif_boxes::{self, DAMAGED, INCOMPLETE, read_error};
 use crate::avif_yuv::{self, Layout, Matrix};
@@ -162,11 +162,11 @@ fn delays(timescale: u64, runs: impl Iterator<Item = (u32, u32)>, frames: usize)
     Ok(delays)
 }
 
-fn decoder(samples: &Samples) -> Result<dav1d::Decoder, String> {
+fn decoder(width: u32, height: u32) -> Result<dav1d::Decoder, String> {
     let mut settings = dav1d::Settings::new();
     settings.set_max_frame_delay(1);
     settings.set_all_layers(false);
-    settings.set_frame_size_limit(samples.width.saturating_mul(samples.height));
+    settings.set_frame_size_limit(width.saturating_mul(height));
     dav1d::Decoder::with_settings(&settings).map_err(|error| format!("AV1 decoder cannot start ({error})"))
 }
 
@@ -181,10 +181,19 @@ fn decode<R: Read + Seek>(
     let mut data = vec![0u8; size];
     file.seek(SeekFrom::Start(offset)).map_err(read_error)?;
     file.read_exact(&mut data).map_err(read_error)?;
+    let picture = decode_data(decoder, data).ok_or_else(failed)?;
+    if (picture.width(), picture.height()) != (samples.width, samples.height) {
+        return Err(format!("Frame {} differs in size from the file header", index + 1));
+    }
+    Ok(picture)
+}
+
+/// Sends the coded data of one frame to `decoder` and returns the first picture it gives back.
+fn decode_data(decoder: &mut dav1d::Decoder, data: Vec<u8>) -> Option<dav1d::Picture> {
     let mut pending = match decoder.send_data(data, None, None, None) {
         Ok(()) => false,
         Err(error) if error.is_again() => true,
-        Err(_) => return Err(failed()),
+        Err(_) => return None,
     };
     let mut picture = None;
     loop {
@@ -194,23 +203,19 @@ fn decode<R: Read + Seek>(
                 true
             }
             Err(error) if error.is_again() => false,
-            Err(_) => return Err(failed()),
+            Err(_) => return None,
         };
         if pending {
             pending = match decoder.send_pending_data() {
                 Ok(()) => false,
                 Err(error) if error.is_again() && got => true,
-                Err(_) => return Err(failed()),
+                Err(_) => return None,
             };
         } else if picture.is_some() || !got {
             break;
         }
     }
-    let picture = picture.ok_or_else(failed)?;
-    if (picture.width(), picture.height()) != (samples.width, samples.height) {
-        return Err(format!("Frame {} differs in size from the file header", index + 1));
-    }
-    Ok(picture)
+    picture
 }
 
 fn matrix(picture: &dav1d::Picture) -> Result<Matrix, String> {
@@ -262,6 +267,36 @@ impl Planes {
     }
 }
 
+/// Decodes the primary image of a still AVIF file and its alpha image, if it has one, to a frame
+/// of `width` x `height` pixels, the size its header gives.
+pub fn decode_still(path: &Path, width: u32, height: u32) -> Result<Frame, String> {
+    let mut file = BufReader::new(File::open(path).map_err(read_error)?);
+    decode_still_from(&mut file, width, height)
+}
+
+fn decode_still_from<R: Read>(file: &mut R, width: u32, height: u32) -> Result<Frame, String> {
+    let context = mp4parse::read_avif(file, ParseStrictness::Normal).map_err(|error| match error {
+        mp4parse::Error::Unsupported(what) => format!("File structure is not supported ({what})"),
+        mp4parse::Error::UnexpectedEOF => INCOMPLETE.into(),
+        _ => DAMAGED.into(),
+    })?;
+    let coded = context.primary_item_coded_data().ok_or_else(|| {
+        if context.unsupported_features.contains(Feature::Grid) { "Images made of a grid of tiles are not supported" } else { DAMAGED }
+    })?;
+    let item = |data: &[u8], what: &str| -> Result<Planes, String> {
+        let picture = decode_data(&mut decoder(width, height)?, data.to_vec()).ok_or_else(|| format!("{what} cannot be decoded"))?;
+        if (picture.width(), picture.height()) != (width, height) {
+            return Err(format!("{what} differs in size from the file header"));
+        }
+        Planes::new(picture)
+    };
+    let picture = item(coded, "Image")?;
+    let opacity = context.alpha_item_coded_data().filter(|data| !data.is_empty()).map(|data| item(data, "Alpha image")).transpose()?;
+    let opacity_view = opacity.as_ref().map(Planes::view).transpose()?;
+    let data = avif_yuv::to_rgb(&picture.view()?, opacity_view.as_ref())?;
+    Ok(Frame { width, height, channels: if opacity.is_some() { 4 } else { 3 }, data, delay_ms: 0 })
+}
+
 pub fn decode_sequence(path: &Path, sink: &mut dyn FnMut(Frame) -> bool) -> Result<(), String> {
     let mut file = File::open(path).map_err(read_error)?;
     let len = file.metadata().map_err(read_error)?.len();
@@ -303,8 +338,8 @@ fn decode_from<R: Read + Seek>(file: &mut R, len: u64, sink: &mut dyn FnMut(Fram
     let delays = delays(timescale, runs.map(|run| (run.sample_count, run.sample_delta)), colour.places.len())?;
     drop(movie);
 
-    let mut colour_decoder = decoder(&colour)?;
-    let mut alpha_decoder = alpha.as_ref().map(decoder).transpose()?;
+    let mut colour_decoder = decoder(colour.width, colour.height)?;
+    let mut alpha_decoder = alpha.as_ref().map(|alpha| decoder(alpha.width, alpha.height)).transpose()?;
     for (index, delay_ms) in delays.into_iter().enumerate() {
         let picture = Planes::new(decode(&mut colour_decoder, file, &colour, index)?)?;
         let opacity = match (&alpha, &mut alpha_decoder) {
@@ -646,18 +681,19 @@ mod tests {
         let mut largest = 0;
         for (index, frame) in frames.iter().enumerate() {
             let name = format!("{}-{index:010}.png", stem.file_name().unwrap().to_str().unwrap());
-            let reference = image::open(folder.join(name)).unwrap();
-            assert_eq!((reference.width(), reference.height()), (row.width, row.height), "{}", row.path);
             assert_eq!((frame.width, frame.height), (row.width, row.height), "{}", row.path);
-            assert_eq!(frame.channels == 4, reference.color().has_alpha(), "{}", row.path);
-            let theirs: Vec<u16> =
-                if frame.channels == 4 { reference.to_rgba16().into_raw() } else { reference.to_rgb16().into_raw() };
-            assert_eq!(frame.data.len(), theirs.len(), "{}", row.path);
-            for (ours, theirs) in frame.data.iter().zip(&theirs) {
-                largest = largest.max((u32::from(*ours) * 257).abs_diff(u32::from(*theirs)));
-            }
+            largest = largest.max(difference(row, frame, &image::open(folder.join(name)).unwrap()));
         }
         largest
+    }
+
+    /// The largest difference of `frame` to the 16-bit `reference`, in units of 1/257 of an 8-bit step.
+    fn difference(row: &Row, frame: &Frame, reference: &image::DynamicImage) -> u32 {
+        assert_eq!((reference.width(), reference.height()), (frame.width, frame.height), "{}", row.path);
+        assert_eq!(frame.channels == 4, reference.color().has_alpha(), "{}", row.path);
+        let theirs: Vec<u16> = if frame.channels == 4 { reference.to_rgba16().into_raw() } else { reference.to_rgb16().into_raw() };
+        assert_eq!(frame.data.len(), theirs.len(), "{}", row.path);
+        frame.data.iter().zip(&theirs).map(|(ours, theirs)| (u32::from(*ours) * 257).abs_diff(u32::from(*theirs))).max().unwrap_or(0)
     }
 
     /// refid: 25
@@ -678,5 +714,64 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         println!("{}", report.join("\n"));
         assert!(kinds >= 15);
+    }
+
+    /// Returns `frame` turned and mirrored as `orient` shows it.
+    fn shown(frame: &Frame, orient: Orient) -> Frame {
+        let (width, height) = orient.shown_size(frame.width, frame.height);
+        let channels = usize::from(frame.channels);
+        let mut data = Vec::with_capacity(frame.data.len());
+        for y in 0..height {
+            for x in 0..width {
+                let (stored_x, stored_y) = orient.to_stored(x, y, frame.width, frame.height);
+                let at = (stored_y as usize * frame.width as usize + stored_x as usize) * channels;
+                data.extend_from_slice(&frame.data[at..at + channels]);
+            }
+        }
+        Frame { width, height, data, ..*frame }
+    }
+
+    /// Compares each still image with avifdec, and for the report also what the image crate
+    /// decodes from it. avifdec applies irot and imir, not the EXIF orientation.
+    #[test]
+    fn stills_match_avifdec() {
+        let folder = std::env::temp_dir().join(format!("pixelview-avif-still-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut report = Vec::new();
+        let mut stills = 0;
+        for row in manifest().iter().filter(|row| row.frames == 1) {
+            let path = images().join(&row.path);
+            let info = probe(&path).unwrap();
+            assert!(!info.animated, "{}", row.path);
+            let frame = decode_still(&path, info.width, info.height).unwrap_or_else(|error| panic!("{}: {error}", row.path));
+            let output = folder.join(row.path.replace(['/', '.'], "-")).with_extension("png");
+            let status = Command::new("avifdec")
+                .args(["-j", "1", "-d", "16", "-u", "bilinear"])
+                .arg(&path)
+                .arg(&output)
+                .output()
+                .expect("avifdec is not installed");
+            assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+            let reference = image::open(&output).unwrap();
+            let bytes = read(row);
+            let scan = avif_boxes::scan(&mut Cursor::new(&bytes), bytes.len() as u64).unwrap();
+            let item = avif_boxes::read_meta(scan.meta.as_ref().unwrap()).unwrap();
+            let transform = container_orient(item.turns, item.mirror);
+            let largest = difference(row, &shown(&frame, transform), &reference);
+            let decoded = image::open(&path).unwrap();
+            let theirs = if frame.channels == 4 { decoded.to_rgba8().into_raw() } else { decoded.to_rgb8().into_raw() };
+            let crate_frame = shown(&Frame { data: theirs, ..frame }, transform);
+            report.push(format!(
+                "{}: {:.4} of an 8-bit step, the image crate {:.4}",
+                row.path,
+                f64::from(largest) / 257.0,
+                f64::from(difference(row, &crate_frame, &reference)) / 257.0
+            ));
+            assert!(largest <= TOLERANCE, "{}: {largest}/257", row.path);
+            stills += 1;
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+        println!("{}", report.join("\n"));
+        assert!(stills >= 14);
     }
 }

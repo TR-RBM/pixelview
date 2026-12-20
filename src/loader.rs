@@ -226,7 +226,7 @@ pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Resul
             if info.animated {
                 avif::decode_sequence(path, &mut |frame| sink(info.orient, frame))
             } else {
-                sink(info.orient, read_still(reader.into_decoder().map_err(text)?)?);
+                sink(info.orient, compact(avif::decode_still(path, info.width, info.height)?));
                 Ok(())
             }
         }
