@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use dav1d::pixel::{MatrixCoefficients, YUVRange};
@@ -267,15 +267,10 @@ impl Planes {
     }
 }
 
-/// Decodes the primary image of a still AVIF file and its alpha image, if it has one, to a frame
-/// of `width` x `height` pixels, the size its header gives.
-pub fn decode_still(path: &Path, width: u32, height: u32) -> Result<Frame, String> {
-    let mut file = BufReader::new(File::open(path).map_err(read_error)?);
-    decode_still_from(&mut file, width, height)
-}
-
-fn decode_still_from<R: Read>(file: &mut R, width: u32, height: u32) -> Result<Frame, String> {
-    let context = mp4parse::read_avif(file, ParseStrictness::Normal).map_err(|error| match error {
+/// Decodes the primary image of the still AVIF file `bytes` and its alpha image, if it has one, to
+/// a frame of `width` x `height` pixels, the size its header gives.
+pub fn decode_still(mut bytes: &[u8], width: u32, height: u32) -> Result<Frame, String> {
+    let context = mp4parse::read_avif(&mut bytes, ParseStrictness::Normal).map_err(|error| match error {
         mp4parse::Error::Unsupported(what) => format!("File structure is not supported ({what})"),
         mp4parse::Error::UnexpectedEOF => INCOMPLETE.into(),
         _ => DAMAGED.into(),
@@ -743,7 +738,7 @@ mod tests {
             let path = images().join(&row.path);
             let info = probe(&path).unwrap();
             assert!(!info.animated, "{}", row.path);
-            let frame = decode_still(&path, info.width, info.height).unwrap_or_else(|error| panic!("{}: {error}", row.path));
+            let frame = decode_still(&read(row), info.width, info.height).unwrap_or_else(|error| panic!("{}: {error}", row.path));
             let output = folder.join(row.path.replace(['/', '.'], "-")).with_extension("png");
             let status = Command::new("avifdec")
                 .args(["-j", "1", "-d", "16", "-u", "bilinear"])

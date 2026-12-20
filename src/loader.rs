@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::iter::Peekable;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -104,7 +104,22 @@ fn text(error: impl Reason) -> String {
 }
 
 fn open(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
-    let reader = ImageReader::open(path).map_err(text)?.with_guessed_format().map_err(text)?;
+    supported(ImageReader::open(path).map_err(text)?.with_guessed_format().map_err(text)?)
+}
+
+/// Reads the whole file at once and returns a reader of its bytes with the format of their start,
+/// or of the extension if the start names none, as ImageReader::open guesses it. Some file systems
+/// and on-access virus scanners make each read cost milliseconds, and the PNG decoder reads 8 KB
+/// at a time: with clamonacc watching the folder, 400 reads of a 3.3 MB PNG took 1.4 s.
+fn read_whole(path: &Path) -> Result<ImageReader<Cursor<Vec<u8>>>, String> {
+    let mut reader = ImageReader::new(Cursor::new(std::fs::read(path).map_err(text)?));
+    if let Ok(format) = ImageFormat::from_path(path) {
+        reader.set_format(format);
+    }
+    supported(reader.with_guessed_format().map_err(text)?)
+}
+
+fn supported<R: std::io::BufRead + std::io::Seek>(reader: ImageReader<R>) -> Result<ImageReader<R>, String> {
     match reader.format() {
         Some(format) if FORMATS.contains(&format) => Ok(reader),
         _ => Err(NOT_SUPPORTED.into()),
@@ -206,7 +221,7 @@ fn read_frames<'a>(
 
 /// refid: 64
 pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Result<(), String> {
-    let reader = open(path)?;
+    let reader = read_whole(path)?;
     match reader.format() {
         Some(ImageFormat::Gif) => {
             let decoder = GifDecoder::new(reader.into_inner()).map_err(text)?;
@@ -227,7 +242,7 @@ pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Resul
             if info.animated {
                 avif::decode_sequence(path, &mut |frame| sink(info.orient, frame))
             } else {
-                sink(info.orient, compact(avif::decode_still(path, info.width, info.height)?));
+                sink(info.orient, compact(avif::decode_still(reader.into_inner().get_ref(), info.width, info.height)?));
                 Ok(())
             }
         }
