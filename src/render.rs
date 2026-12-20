@@ -863,6 +863,69 @@ mod tests {
         }
     }
 
+    fn noise(width: u32, height: u32, channels: u8) -> Frame {
+        let mut random = fastrand::Rng::with_seed(7);
+        let data = (0..width as usize * height as usize * usize::from(channels)).map(|_| random.u8(..)).collect();
+        Frame { width, height, channels, data, delay_ms: 0 }
+    }
+
+    /// Prints how long draw takes for photo and video sizes in a 1920 x 1080 window: the median,
+    /// the minimum and the maximum of 31 runs after 5 runs to warm up, and the mean with its
+    /// standard error. Run it with `cargo test --release measure_draw -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures the speed of draw; run in release with --nocapture"]
+    fn measure_draw() {
+        const WARM_UP: usize = 5;
+        const RUNS: usize = 31;
+        let (width, height) = (1920, 1080);
+        let photo = noise(8160, 6120, 3);
+        let medium = noise(4000, 3000, 3);
+        let clear = noise(4000, 3000, 4);
+        let screen = noise(1920, 1080, 3);
+        let small = noise(640, 360, 3);
+        let words: Vec<u32> = noise(1920, 1080, 4).data.chunks_exact(4).map(|pixel| u32::from_le_bytes(pixel.try_into().unwrap())).collect();
+        let video = Picture { width: 1920, height: 1080, pixels: Pixels::Words { data: &words, stride: 1920 } };
+        let fit = |picture: &Picture| View::fit(picture.width, picture.height, width, height);
+        let cases = [
+            ("8160 x 6120 rgb, fit", Picture::of(&photo), Orient::NORMAL),
+            ("4000 x 3000 rgb, fit", Picture::of(&medium), Orient::NORMAL),
+            ("4000 x 3000 rgb, fit, exif 6", Picture::of(&medium), Orient::from_exif(6)),
+            ("4000 x 3000 rgba, fit", Picture::of(&clear), Orient::NORMAL),
+            ("1920 x 1080 rgb, 100 %", Picture::of(&screen), Orient::NORMAL),
+            ("640 x 360 rgb, 300 %", Picture::of(&small), Orient::NORMAL),
+            ("1920 x 1080 video, 100 %", video, Orient::NORMAL),
+        ];
+        let tone = Tone::new(Adjust::default());
+        let mut pixels = vec![0u32; width as usize * height as usize];
+        println!("{:30} {:>9} {:>9} {:>9} {:>17}  runs", "case", "median ms", "min ms", "max ms", "mean ms");
+        for (name, picture, orient) in cases {
+            let (shown_w, shown_h) = orient.shown_size(picture.width, picture.height);
+            let view = if picture.width == 640 { View::centered(shown_w, shown_h, width, height, 3.0) } else { fit(&Picture { width: shown_w, height: shown_h, ..picture }) };
+            let scene = Scene { picture, orient, view, tone: &tone };
+            let mut times = Vec::with_capacity(RUNS);
+            for run in 0..WARM_UP + RUNS {
+                let mut target = Target { pixels: &mut pixels, width: width as usize, height: height as usize };
+                let clip = target.bounds();
+                let started = std::time::Instant::now();
+                draw(&mut target, clip, Some(std::hint::black_box(&scene)), Background::Checkerboard);
+                std::hint::black_box(&mut pixels);
+                if run >= WARM_UP {
+                    times.push(started.elapsed().as_secs_f64() * 1e3);
+                }
+            }
+            let mean = times.iter().sum::<f64>() / RUNS as f64;
+            let spread = (times.iter().map(|time| (time - mean).powi(2)).sum::<f64>() / (RUNS - 1) as f64).sqrt();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "{name:30} {:9.3} {:9.3} {:9.3} {mean:9.3} ± {:5.3}  {RUNS}",
+                times[RUNS / 2],
+                times[0],
+                times[RUNS - 1],
+                spread / (RUNS as f64).sqrt()
+            );
+        }
+    }
+
     #[test]
     fn threads_cover_every_pixel() {
         let frame = gradient(1200, 900, 3);

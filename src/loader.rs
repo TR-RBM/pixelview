@@ -397,4 +397,83 @@ mod tests {
         let frame = Frame { width: 2, height: 1, channels: 4, data: vec![1, 2, 3, 255, 4, 5, 6, 0], delay_ms: 0 };
         assert_eq!(compact(frame).channels, 4);
     }
+
+    /// The plain form of compact, one pixel at a time, to check the fast one against.
+    fn compact_plain(mut frame: Frame) -> Frame {
+        if frame.channels != 4 || frame.data.chunks_exact(4).any(|pixel| pixel[3] != 255) {
+            return frame;
+        }
+        frame.data = frame.data.chunks_exact(4).flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect();
+        frame.channels = 3;
+        frame
+    }
+
+    fn random_frame(width: u32, height: u32, random: &mut fastrand::Rng) -> Frame {
+        let mut data: Vec<u8> = (0..width as usize * height as usize * 4).map(|_| random.u8(..)).collect();
+        for pixel in data.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Frame { width, height, channels: 4, data, delay_ms: 0 }
+    }
+
+    #[test]
+    fn compact_matches_the_plain_form() {
+        let mut random = fastrand::Rng::with_seed(3);
+        for (width, height) in [(0, 0), (1, 1), (2, 1), (3, 1), (5, 1), (7, 3), (64, 33), (1031, 3)] {
+            let frame = random_frame(width, height, &mut random);
+            let copy = Frame { data: frame.data.clone(), ..frame };
+            let (fast, plain) = (compact(frame), compact_plain(copy));
+            assert_eq!(fast.channels, plain.channels, "{width} x {height}");
+            assert!(fast.data == plain.data, "{width} x {height}");
+        }
+        let mut frame = random_frame(1031, 3, &mut random);
+        let last = frame.data.len() - 1;
+        frame.data[last] = 254;
+        assert_eq!(compact(frame).channels, 4);
+    }
+
+    /// Prints how long compact and its plain form take for opaque photos: the median and the
+    /// minimum of 11 runs of each after 2 runs to warm up, the runs of the two taking turns, and
+    /// the mean of the paired differences with its standard error. Run it with
+    /// `cargo test --release measure_compact -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures the speed of compact; run in release with --nocapture"]
+    fn measure_compact() {
+        const WARM_UP: usize = 2;
+        const RUNS: usize = 11;
+        println!("{:12} {:>12} {:>9} {:>12} {:>9} {:>20}  runs", "size", "fast median", "fast min", "plain median", "plain min", "plain - fast ms");
+        for (width, height) in [(4000u32, 3000u32), (8160, 6120)] {
+            let photo = random_frame(width, height, &mut fastrand::Rng::with_seed(7));
+            let time = |run: fn(Frame) -> Frame| {
+                let frame = Frame { data: photo.data.clone(), ..photo };
+                let started = std::time::Instant::now();
+                let frame = std::hint::black_box(run(std::hint::black_box(frame)));
+                let elapsed = started.elapsed().as_secs_f64() * 1e3;
+                assert_eq!(frame.channels, 3);
+                elapsed
+            };
+            let (mut fast, mut plain) = (Vec::with_capacity(RUNS), Vec::with_capacity(RUNS));
+            for run in 0..WARM_UP + RUNS {
+                let pair = (time(compact), time(compact_plain));
+                if run >= WARM_UP {
+                    fast.push(pair.0);
+                    plain.push(pair.1);
+                }
+            }
+            let differences: Vec<f64> = plain.iter().zip(&fast).map(|(plain, fast)| plain - fast).collect();
+            let mean = differences.iter().sum::<f64>() / RUNS as f64;
+            let spread = (differences.iter().map(|difference| (difference - mean).powi(2)).sum::<f64>() / (RUNS - 1) as f64).sqrt();
+            fast.sort_by(f64::total_cmp);
+            plain.sort_by(f64::total_cmp);
+            println!(
+                "{:12} {:12.3} {:9.3} {:12.3} {:9.3} {mean:12.3} ± {:5.3}  {RUNS}",
+                format!("{width} x {height}"),
+                fast[RUNS / 2],
+                fast[0],
+                plain[RUNS / 2],
+                plain[0],
+                spread / (RUNS as f64).sqrt()
+            );
+        }
+    }
 }
