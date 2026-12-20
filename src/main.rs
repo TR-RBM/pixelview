@@ -33,6 +33,9 @@ use winit::event_loop::EventLoop;
 use app::{App, Outbox};
 use config::Config;
 
+/// The commit pixelview was built from, as build.rs found it.
+const VERSION: &str = env!("PIXELVIEW_VERSION");
+
 const USAGE: &str = "Usage: pixelview [OPTION] [FILE]
 
 Options:
@@ -50,7 +53,7 @@ fn main() {
         match argument.to_str() {
             Some("--timing") => timing = true,
             Some("--help") => return println!("{USAGE}"),
-            Some("--version") => return println!("pixelview {}", env!("CARGO_PKG_VERSION")),
+            Some("--version") => return println!("pixelview {VERSION}"),
             _ => file = Some(PathBuf::from(argument)),
         }
     }

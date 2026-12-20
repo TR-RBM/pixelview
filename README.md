@@ -55,7 +55,7 @@ pixelview FILE
 
 ## Settings
 
-Move the mouse pointer to show the settings panel. The panel hides after 2 seconds without a movement, unless the pointer is on it. While a video is shown, the panel begins with the section Video (play and pause, the volume), and a time bar with play and pause shows at the bottom of the window with it. While you drag the time bar, the video pauses and shows the place under the pointer.
+Move the mouse pointer to show the settings panel. The panel hides after 2 seconds without a movement, unless the pointer is on it. At its top, the panel shows the name pixelview and the version: the commit pixelview was built from, with `-dirty` if the files differed from it. `pixelview --version` prints the same. A build outside a git checkout shows the version in `Cargo.toml` instead. While a video is shown, the panel continues with the section Video (play and pause, the volume), and a time bar with play and pause shows at the bottom of the window with it. While you drag the time bar, the video pauses and shows the place under the pointer.
 
 pixelview stores the settings and the window state in `$XDG_CONFIG_HOME/pixelview/config.toml` (default `~/.config/pixelview/config.toml`).
 

@@ -36,6 +36,8 @@ const TIME_GAP: i32 = 6;
 const SMALL: i32 = 6;
 const NORMAL: i32 = 7;
 const LARGE: i32 = 9;
+const ABOUT_ROW: i32 = 22;
+const NAME: &str = "pixelview";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Toggle {
@@ -290,7 +292,7 @@ struct Widget {
 
 enum Label {
     Heading { text: &'static str, x: i32, baseline: i32 },
-    Text { text: String, x: i32, baseline: i32, size: i32 },
+    Text { text: String, x: i32, baseline: i32, size: i32, bold: bool, colour: u32 },
     Row { icon: IconId, text: &'static str, row: Rect },
     Small { text: &'static str, rect: Rect },
     Large { text: &'static str, rect: Rect },
@@ -389,7 +391,7 @@ impl Builder {
         };
         let baseline = self.origin_y + (top * 2 + BUTTON_ROW) * self.scale / 2 + text::cap_height(size * self.scale) / 2;
         let x = self.origin_x + (CONTROL_X + BUTTON + TIME_GAP) * self.scale;
-        self.labels.push(Label::Text { text, x, baseline, size });
+        self.labels.push(Label::Text { text, x, baseline, size, bold: false, colour: TEXT });
         let top = self.row(IconId::Volume, "Volume", BUTTON_ROW);
         let width = self.control_width() - BUTTON - TIME_GAP;
         let rect = self.rect(CONTROL_X, top, width, BUTTON_ROW);
@@ -399,6 +401,16 @@ impl Builder {
         let icon = if video.mute { IconId::MuteOn } else { IconId::MuteOff };
         self.widgets.push(Widget { rect: mute, hit: Hit::Mute, kind: Kind::IconButton { icon, marked: video.mute } });
         self.separator(6, 5);
+    }
+
+    /// The name of the program and beside it its version, the commit it was built from.
+    fn about(&mut self) {
+        let baseline = self.origin_y + (self.y * 2 + ABOUT_ROW) * self.scale / 2 + text::cap_height(NORMAL * self.scale) / 2;
+        let x = self.origin_x + PAD_LEFT * self.scale;
+        self.labels.push(Label::Text { text: NAME.into(), x, baseline, size: NORMAL, bold: true, colour: TEXT });
+        let x = x + text::width(&format!("{NAME} "), NORMAL * self.scale);
+        self.labels.push(Label::Text { text: crate::VERSION.into(), x, baseline, size: NORMAL, bold: false, colour: TEXT_DIM });
+        self.y += ABOUT_ROW;
     }
 }
 
@@ -415,6 +427,8 @@ impl Layout {
         let origin_y = MARGIN * scale;
         let mut b = Builder { origin_x, origin_y, scale, width, y: 6, widgets: Vec::new(), labels: Vec::new() };
 
+        b.about();
+        b.separator(2, 5);
         if let Some(video) = &values.video {
             b.video(video);
         }
@@ -535,8 +549,8 @@ impl Layout {
                 Label::Heading { text: heading, x, baseline } => {
                     text.draw(target, clip, *x, *baseline, heading, NORMAL * s, true, TEXT);
                 }
-                Label::Text { text: value, x, baseline, size } => {
-                    text.draw(target, clip, *x, *baseline, value, size * s, false, TEXT);
+                Label::Text { text: value, x, baseline, size, bold, colour } => {
+                    text.draw(target, clip, *x, *baseline, value, size * s, *bold, *colour);
                 }
                 Label::Row { icon: id, text: name, row } => {
                     let icon_y = row.y0 + (row.height() - ICON_SIZE as i32 * s) / 2;
@@ -1297,6 +1311,39 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_name_and_the_version_open_the_panel() {
+        assert!(!crate::VERSION.is_empty());
+        let mut shown = values();
+        for (width, scale, with_video) in [(PANEL_WIDTH, 1, false), (PANEL_WIDTH, 2, true), (480, 1, true)] {
+            shown.panel_width = width;
+            shown.video = with_video.then(video);
+            let layout = Layout::new(&shown, 1920, scale);
+            let texts: Vec<(&str, i32, i32, i32)> = layout
+                .labels
+                .iter()
+                .filter_map(|label| match label {
+                    Label::Text { text, x, baseline, size, .. } => Some((text.as_str(), *x, *baseline, *size)),
+                    _ => None,
+                })
+                .collect();
+            let [(name, name_x, name_baseline, size), (version, version_x, version_baseline, _), ..] = texts[..] else {
+                panic!("no name and version in {texts:?}");
+            };
+            assert_eq!((name, version), (NAME, crate::VERSION));
+            assert_eq!(name_baseline, version_baseline);
+            assert!(name_x + text::width(name, size * scale) < version_x, "width {width}, scale {scale}");
+            assert!(version_x + text::width(version, size * scale) <= layout.panel.x1 - PAD_RIGHT * scale, "width {width}, scale {scale}");
+            let highest = layout.widgets.iter().map(|widget| widget.rect.y0).min().unwrap();
+            let first_heading = layout.labels.iter().find_map(|label| match label {
+                Label::Heading { baseline, .. } => Some(*baseline),
+                _ => None,
+            });
+            assert!(name_baseline - text::cap_height(size * scale) > layout.panel.y0, "width {width}, scale {scale}");
+            assert!(name_baseline < highest && Some(name_baseline) < first_heading, "width {width}, scale {scale}");
         }
     }
 

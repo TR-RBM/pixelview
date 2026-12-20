@@ -10,9 +10,11 @@ import threading
 import time
 
 # The places of the controls, as src/ui.rs lays them out at the default panel width and scale 1.
-# x counts from the left edge of the panel, y from its top edge.
+# x counts from the left edge of the panel, y from the line under the name and version at its top
+# (ABOUT pixels below its top edge: the row of 22, 2 above the line, the line and 5 below it).
 PANEL_WIDTH = 236
 MARGIN = 8
+ABOUT = 30
 CONTROL_X = 128
 CONTENT_RIGHT = PANEL_WIDTH - 12
 TOGGLE_STEP = 21
@@ -160,9 +162,9 @@ class Viewer:
         return self.origin[0] + self.width - MARGIN - PANEL_WIDTH
 
     def at(self, x, y, panel_width=PANEL_WIDTH):
-        """Screen coordinates of a point given relative to the panel."""
+        """Screen coordinates of a point given relative to the panel, below its name and version."""
         left = self.origin[0] + self.width - MARGIN - panel_width
-        return (left + x, self.origin[1] + MARGIN + y)
+        return (left + x, self.origin[1] + MARGIN + ABOUT + y)
 
     def window_id(self):
         found = subprocess.run(

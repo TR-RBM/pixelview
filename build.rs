@@ -1,8 +1,10 @@
 //! Turns the icon files in assets/icons into pixel tables, so that the program holds the icons
-//! as data and decodes no file when it runs.
+//! as data and decodes no file when it runs, and writes the version of the build into
+//! PIXELVIEW_VERSION.
 
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const ICON_SIZE: u32 = 16;
 
@@ -47,7 +49,46 @@ const NAMES: [&str; 37] = [
     "mute_on",
 ];
 
+/// The files of the package that the program is built from; a change to one of them can make the
+/// checkout differ from its commit.
+const INPUTS: [&str; 5] = ["src", "assets", "build.rs", "Cargo.toml", "Cargo.lock"];
+
+/// Runs git in `folder` and returns what it printed, or None if git is missing or failed. Git takes
+/// no optional lock, so that it does not write the index of the checkout while it is built.
+fn git(folder: &Path, arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git").arg("-C").arg(folder).args(arguments).env("GIT_OPTIONAL_LOCKS", "0").output().ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Sets PIXELVIEW_VERSION to the abbreviated commit the program is built from, followed by -dirty
+/// when tracked files differ from it, or to the version in Cargo.toml outside a git checkout of
+/// pixelview (a source archive, or a folder inside another repository).
+fn version() {
+    let package = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
+    let canonical = |path: &Path| path.canonicalize().ok();
+    let checkout = git(&package, &["rev-parse", "--show-toplevel"]).is_some_and(|top| canonical(Path::new(&top)) == canonical(&package));
+    let commit = if checkout { git(&package, &["describe", "--always", "--dirty", "--exclude=*"]) } else { None };
+    let version = commit.unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION"));
+    println!("cargo::rustc-env=PIXELVIEW_VERSION={version}");
+    if !checkout {
+        return;
+    }
+    // A commit, a checkout, an amend or a reset moves HEAD or the branch it names; a commit or a
+    // staged file changes the index; an edit of an input changes whether the checkout is dirty.
+    let mut watched = vec!["HEAD".to_string(), "index".into(), "logs/HEAD".into(), "packed-refs".into()];
+    watched.extend(git(&package, &["symbolic-ref", "-q", "HEAD"]));
+    for name in watched {
+        if let Some(path) = git(&package, &["rev-parse", "--git-path", &name]).map(|path| package.join(path)) && path.exists() {
+            println!("cargo::rerun-if-changed={}", path.display());
+        }
+    }
+    for input in INPUTS {
+        println!("cargo::rerun-if-changed={input}");
+    }
+}
+
 fn main() {
+    version();
     println!("cargo::rerun-if-changed=assets/icons");
     let mut code = format!("#[cfg(test)]\nconst NAMES: [&str; {}] = {NAMES:?};\n", NAMES.len());
     writeln!(code, "static ICONS: [IconPixels; {}] = [", NAMES.len()).unwrap();
