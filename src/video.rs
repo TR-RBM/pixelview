@@ -90,8 +90,10 @@ impl Link {
     fn send(&self, command: &protocol::Command) -> bool {
         let mut commands = self.commands.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some(pipe) = commands.as_mut() else { return false };
-        match pipe.write(command.line().as_bytes()) {
-            Ok(_) => true,
+        let line = command.line();
+        debug_assert!(line.len() <= protocol::MAX_LINE);
+        match pipe.write(line.as_bytes()) {
+            Ok(written) => written == line.len(),
             Err(error) => {
                 if error.kind() == ErrorKind::WouldBlock {
                     self.stuck.store(true, Ordering::Relaxed);
