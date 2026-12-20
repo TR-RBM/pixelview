@@ -195,8 +195,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut config = Config::default();
-        config.sort_by = SortBy::DateModified;
+        let mut config = Config { sort_by: SortBy::DateModified, ..Config::default() };
         config.window.fullscreen = false;
         config.window.x = Some(-20);
         config.window.width = Some(900);

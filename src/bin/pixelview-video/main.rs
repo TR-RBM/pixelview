@@ -2,10 +2,10 @@
 
 mod mpv;
 // refid: 168
-#[allow(dead_code)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the helper sends what the viewer reads and reads what it sends"))]
 #[path = "../../video/protocol.rs"]
 mod protocol;
-#[allow(dead_code)]
+#[expect(dead_code, reason = "the helper only maps the memory the viewer creates")]
 #[path = "../../video/shm.rs"]
 mod shm;
 
@@ -290,26 +290,24 @@ fn render_loop(renderer: Renderer, mut slots: Slots, inbox: Receiver<RenderMessa
             renderer.skip(block);
             frame_pending = false;
         }
-        if frame_pending || resize_pending {
-            if let Some(slot) = slots.free() {
-                // refid: 240
-                let new_picture = frame_pending && !renderer.next_is_redraw();
-                let mut time = shared.time_after(time_seen, Duration::ZERO);
-                renderer.render(unsafe { slots.memory.as_ptr().add(slot * slots.slot_bytes) }, width, height, block);
-                if new_picture {
-                    if time.changes <= time_seen {
-                        time = shared.time_after(time_seen, TIME_WAIT);
-                    }
-                    time_seen = time.changes;
+        if (frame_pending || resize_pending) && let Some(slot) = slots.free() {
+            // refid: 240
+            let new_picture = frame_pending && !renderer.next_is_redraw();
+            let mut time = shared.time_after(time_seen, Duration::ZERO);
+            renderer.render(unsafe { slots.memory.as_ptr().add(slot * slots.slot_bytes) }, width, height, block);
+            if new_picture {
+                if time.changes <= time_seen {
+                    time = shared.time_after(time_seen, TIME_WAIT);
                 }
-                let time = time.seconds;
-                frame_pending = false;
-                resize_pending = false;
-                delivered = Some((width, height));
-                slots.held_by_viewer[slot] = true;
-                shared.pictured.store(true, Ordering::Release);
-                emit(&Event::Frame { slot, width, height, stride: protocol::stride_bytes(width), time });
+                time_seen = time.changes;
             }
+            let time = time.seconds;
+            frame_pending = false;
+            resize_pending = false;
+            delivered = Some((width, height));
+            slots.held_by_viewer[slot] = true;
+            shared.pictured.store(true, Ordering::Release);
+            emit(&Event::Frame { slot, width, height, stride: protocol::stride_bytes(width), time });
         }
         if !frame_pending && pause_settle.is_some_and(|deadline| Instant::now() >= deadline) {
             pause_settle = None;
@@ -463,7 +461,7 @@ fn main() {
     }
     let arguments = parse_arguments().unwrap_or_else(|text| fail(text));
 
-    let length = arguments.slot_bytes.checked_mul(arguments.slots).unwrap_or(usize::MAX);
+    let length = arguments.slot_bytes.saturating_mul(arguments.slots);
     let file = unsafe { std::fs::File::from_raw_fd(arguments.shm_fd) };
     let available = file.metadata().map(|metadata| metadata.len()).unwrap_or(0);
     if (available as u128) < length as u128 {

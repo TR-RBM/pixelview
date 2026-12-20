@@ -64,10 +64,8 @@ pub struct Outbox {
 
 impl Outbox {
     fn send(&self, message: Message) {
-        if self.sender.send(message).is_ok() {
-            if let Some(waker) = self.waker.get() {
-                let _ = waker.send_event(());
-            }
+        if self.sender.send(message).is_ok() && let Some(waker) = self.waker.get() {
+            let _ = waker.send_event(());
         }
     }
 }
@@ -125,7 +123,7 @@ struct Image {
     file_orient: Orient,
     orient: Orient,
     adjust: Adjust,
-    tone: Tone,
+    tone: Box<Tone>,
     current: usize,
     loading: bool,
     playing: bool,
@@ -142,7 +140,7 @@ impl Image {
             file_orient: orient,
             orient,
             adjust: Adjust::default(),
-            tone: Tone::new(Adjust::default()),
+            tone: Box::new(Tone::new(Adjust::default())),
             current: 0,
             loading: true,
             playing: true,
@@ -160,7 +158,7 @@ impl Image {
             file_orient: orient,
             orient,
             adjust: Adjust::default(),
-            tone: Tone::new(Adjust::default()),
+            tone: Box::new(Tone::new(Adjust::default())),
             current: 0,
             loading: false,
             playing: true,
@@ -201,10 +199,11 @@ impl Image {
 
     fn set_adjust(&mut self, adjust: Adjust) {
         self.adjust = adjust;
-        self.tone = Tone::new(adjust);
+        *self.tone = Tone::new(adjust);
     }
 }
 
+#[expect(clippy::large_enum_variant, reason = "an app holds one Content, so the space Empty and Failed leave unused is a few hundred bytes once")]
 enum Content {
     Empty,
     Image(Image),
@@ -525,10 +524,8 @@ impl App {
     /// refid: 7
     fn settle(&mut self) {
         self.settle = false;
-        if let Some(path) = self.current_path() {
-            if self.folder.as_deref() != path.parent() {
-                self.list_folder(&path);
-            }
+        if let Some(path) = self.current_path() && self.folder.as_deref() != path.parent() {
+            self.list_folder(&path);
         }
         self.preload_next();
     }
@@ -632,10 +629,8 @@ impl App {
         let mut order: Vec<PathBuf> = self.entries.iter().map(|entry| entry.path.clone()).collect();
         if self.config.slideshow.shuffle {
             fastrand::shuffle(&mut order);
-            if let Some(current) = self.current_path() {
-                if let Some(position) = order.iter().position(|path| *path == current) {
-                    order.swap(0, position);
-                }
+            if let Some(current) = self.current_path() && let Some(position) = order.iter().position(|path| *path == current) {
+                order.swap(0, position);
             }
         }
         order
@@ -955,12 +950,10 @@ impl App {
             None
         };
         self.entries.retain(|entry| entry.path != path);
-        if let Some(slideshow) = &mut self.slideshow {
-            if let Some(index) = slideshow.order.iter().position(|entry| *entry == path) {
-                slideshow.order.remove(index);
-                if index < slideshow.position {
-                    slideshow.position -= 1;
-                }
+        if let Some(slideshow) = &mut self.slideshow && let Some(index) = slideshow.order.iter().position(|entry| *entry == path) {
+            slideshow.order.remove(index);
+            if index < slideshow.position {
+                slideshow.position -= 1;
             }
         }
         self.kept.take_if(|kept| kept.path == path);
@@ -1362,11 +1355,9 @@ impl App {
                 false => video.play(),
             });
         } else if self.video_command(Playback::toggle) {
-        } else if let Some(image) = self.image_mut() {
-            if image.animated() {
-                image.playing = !image.playing;
-                image.next_frame_at = None;
-            }
+        } else if let Some(image) = self.image_mut() && image.animated() {
+            image.playing = !image.playing;
+            image.next_frame_at = None;
         }
     }
 
@@ -1393,13 +1384,11 @@ impl App {
         if self.video_command(|video| video.step(offset > 0)) {
             return;
         }
-        if let Some(image) = self.image_mut() {
-            if image.animated() {
-                image.playing = false;
-                image.next_frame_at = None;
-                image.current = (image.current as isize + offset).rem_euclid(image.frames.len() as isize) as usize;
-                self.redraw_all = true;
-            }
+        if let Some(image) = self.image_mut() && image.animated() {
+            image.playing = false;
+            image.next_frame_at = None;
+            image.current = (image.current as isize + offset).rem_euclid(image.frames.len() as isize) as usize;
+            self.redraw_all = true;
         }
     }
 
@@ -1745,47 +1734,43 @@ impl App {
             }
         }
         let mut frame_changed = false;
-        if let Content::Image(image) = &mut self.content {
-            if image.playing && image.animated() {
-                let due = *image.next_frame_at.get_or_insert(now + Duration::from_millis(u64::from(image.frames[image.current].delay_ms)));
-                if now >= due {
-                    let next = image.current + 1;
-                    if next < image.frames.len() {
-                        image.current = next;
-                    } else if !image.loading {
-                        image.current = 0;
-                        image.played_once = true;
-                    }
-                    let delay = Duration::from_millis(u64::from(image.frames[image.current].delay_ms));
-                    let from = if now - due > delay { now } else { due };
-                    image.next_frame_at = Some(from + delay);
-                    frame_changed = true;
+        if let Content::Image(image) = &mut self.content && image.playing && image.animated() {
+            let due = *image.next_frame_at.get_or_insert(now + Duration::from_millis(u64::from(image.frames[image.current].delay_ms)));
+            if now >= due {
+                let next = image.current + 1;
+                if next < image.frames.len() {
+                    image.current = next;
+                } else if !image.loading {
+                    image.current = 0;
+                    image.played_once = true;
                 }
-                if let Some(at) = image.next_frame_at {
-                    sooner(at);
-                }
+                let delay = Duration::from_millis(u64::from(image.frames[image.current].delay_ms));
+                let from = if now - due > delay { now } else { due };
+                image.next_frame_at = Some(from + delay);
+                frame_changed = true;
+            }
+            if let Some(at) = image.next_frame_at {
+                sooner(at);
             }
         }
         if frame_changed {
             self.redraw_all = true;
         }
-        if let Some(slideshow) = &self.slideshow {
-            if slideshow.paused_after.is_none() && self.pending_path.is_none() {
-                let due = slideshow.shown_at + self.interval();
-                // refid: 361
-                let animation_runs = self.scrub.is_some()
-                    || self.image().is_some_and(|image| match &image.video {
-                        Some(video) => !video.ended(),
-                        None => (image.animated() || image.loading) && !image.played_once,
-                    });
-                if now >= due && !animation_runs {
-                    self.advance_slideshow();
-                    if let Some(slideshow) = &self.slideshow {
-                        sooner(slideshow.shown_at + self.interval());
-                    }
-                } else if now < due {
-                    sooner(due);
+        if let Some(slideshow) = &self.slideshow && slideshow.paused_after.is_none() && self.pending_path.is_none() {
+            let due = slideshow.shown_at + self.interval();
+            // refid: 361
+            let animation_runs = self.scrub.is_some()
+                || self.image().is_some_and(|image| match &image.video {
+                    Some(video) => !video.ended(),
+                    None => (image.animated() || image.loading) && !image.played_once,
+                });
+            if now >= due && !animation_runs {
+                self.advance_slideshow();
+                if let Some(slideshow) = &self.slideshow {
+                    sooner(slideshow.shown_at + self.interval());
                 }
+            } else if now < due {
+                sooner(due);
             }
         }
         wake

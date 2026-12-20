@@ -1,6 +1,6 @@
 //! refid: 208
 // refid: 325
-#![allow(dead_code)]
+#![cfg_attr(not(test), expect(dead_code, reason = "the tests use these parts of the client"))]
 
 pub mod protocol;
 pub mod shm;

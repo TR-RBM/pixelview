@@ -71,6 +71,7 @@ impl Text {
         })
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the position, the text and its style of one call; a struct would only move them into a literal at every caller")]
     pub fn draw(&mut self, target: &mut Target, clip: Rect, x: i32, baseline: i32, text: &str, advance: i32, bold: bool, colour: u32) {
         let clip = clip.intersect(target.bounds());
         let mut pen = x;
@@ -98,6 +99,7 @@ impl Text {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the same arguments as draw, with a rectangle for the position")]
     pub fn draw_centred(&mut self, target: &mut Target, clip: Rect, rect: Rect, text: &str, advance: i32, bold: bool, colour: u32) {
         let x = rect.x0 + (rect.width() - width(text, advance)) / 2;
         let baseline = rect.y0 + (rect.height() + cap_height(advance)) / 2;

@@ -274,7 +274,7 @@ impl Shared {
     }
 
     /// refid: 318
-    #[allow(clippy::mut_from_ref)]
+    #[expect(clippy::mut_from_ref, reason = "each thread of a draw asks for its own rows, so the slices never overlap")]
     fn run(&self, index: usize, length: usize) -> &mut [u32] {
         assert!(index + length <= self.len);
         unsafe { std::slice::from_raw_parts_mut(self.pixels.add(index), length) }
@@ -351,9 +351,11 @@ pub fn draw(target: &mut Target, clip: Rect, scene: Option<&Scene>, background: 
     }
 }
 
+type Spans = Vec<(f64, f64)>;
+
 /// refid: 79
-fn spans(view: View, area: Rect, shown_w: u32, shown_h: u32) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
-    let span = |from: i32, to: i32, origin: f64, size: u32| -> Vec<(f64, f64)> {
+fn spans(view: View, area: Rect, shown_w: u32, shown_h: u32) -> (Spans, Spans) {
+    let span = |from: i32, to: i32, origin: f64, size: u32| -> Spans {
         (from..to)
             .map(|pixel| {
                 let start = ((f64::from(pixel) - origin) / view.scale).clamp(0.0, f64::from(size));
@@ -365,7 +367,7 @@ fn spans(view: View, area: Rect, shown_w: u32, shown_h: u32) -> (Vec<(f64, f64)>
     (span(area.x0, area.x1, view.x, shown_w), span(area.y0, area.y1, view.y, shown_h))
 }
 
-fn flipped(spans: Vec<(f64, f64)>, flip: bool, size: u32) -> Vec<(f64, f64)> {
+fn flipped(spans: Spans, flip: bool, size: u32) -> Spans {
     if !flip {
         return spans;
     }
@@ -720,7 +722,7 @@ mod tests {
 
     #[test]
     fn reduced_view_keeps_a_flat_colour_in_every_orientation_and_scale() {
-        let data: Vec<u8> = std::iter::repeat([40u8, 120, 200]).take(13 * 9).flatten().collect();
+        let data: Vec<u8> = std::iter::repeat_n([40u8, 120, 200], 13 * 9).flatten().collect();
         let frame = Frame { width: 13, height: 9, channels: 3, data, delay_ms: 0 };
         for exif in 1..=8 {
             for scale in [0.9, 0.5, 0.37, 0.11, 0.05] {

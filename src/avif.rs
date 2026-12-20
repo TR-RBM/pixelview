@@ -295,10 +295,8 @@ fn decode_from<R: Read + Seek>(file: &mut R, len: u64, sink: &mut dyn FnMut(Fram
     if colour.places.is_empty() {
         return Err(NO_SEQUENCE.into());
     }
-    if let Some(alpha) = &alpha {
-        if alpha.places.len() != colour.places.len() || (alpha.width, alpha.height) != (colour.width, colour.height) {
-            return Err("Alpha frames differ in number or size from the color frames".into());
-        }
+    if let Some(alpha) = &alpha && (alpha.places.len() != colour.places.len() || (alpha.width, alpha.height) != (colour.width, colour.height)) {
+        return Err("Alpha frames differ in number or size from the color frames".into());
     }
     let timescale = colour_track.timescale.ok_or(DAMAGED)?.0;
     let runs = colour_track.stts.as_ref().ok_or(DAMAGED)?.samples.iter();
@@ -322,7 +320,6 @@ fn decode_from<R: Read + Seek>(file: &mut R, len: u64, sink: &mut dyn FnMut(Fram
             data,
             delay_ms,
         };
-        drop(opacity_view);
         drop((picture, opacity));
         if !sink(frame) {
             break;

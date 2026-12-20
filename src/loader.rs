@@ -170,7 +170,7 @@ fn read_still(decoder: impl ImageDecoder) -> Result<Frame, String> {
 /// refid: 63
 fn frame_delay(delay: image::Delay) -> u32 {
     let (numerator, denominator) = delay.numer_denom_ms();
-    let milliseconds = if denominator == 0 { 0 } else { numerator / denominator };
+    let milliseconds = numerator.checked_div(denominator).unwrap_or(0);
     if milliseconds <= 10 { 100 } else { milliseconds }
 }
 

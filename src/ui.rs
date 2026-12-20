@@ -624,10 +624,10 @@ impl Builder {
         let frame = self.rect(PAD_LEFT, top, self.width - PAD_LEFT - PAD_RIGHT, height);
         self.widgets.push(Widget { rect: frame, hit: Hit::Picker, kind: Kind::Frame });
         let value_top = top + 6 + CAPTION + ARROW;
-        for field in 0..4 {
+        for (field, name) in names.into_iter().enumerate() {
             let x = left + field as i32 * (column + GAP);
             let caption = self.rect(x - GAP / 2, top + 6, column + GAP, CAPTION);
-            self.labels.push(Label::Small { text: names[field], rect: caption });
+            self.labels.push(Label::Small { text: name, rect: caption });
             let arrow_x = x + (column - BUTTON) / 2;
             let up = self.rect(arrow_x, top + 6 + CAPTION, BUTTON, ARROW);
             self.widgets.push(Widget { rect: up, hit: Hit::PickerUp(field), kind: Kind::IconButton { icon: IconId::ArrowUp, marked: false } });

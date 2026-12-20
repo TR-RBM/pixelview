@@ -455,10 +455,8 @@ fn read_track(trak: &[u8]) -> Result<Option<Sequence>, String> {
 pub fn read_moov(moov: &[u8], header: usize) -> Result<Option<Sequence>, String> {
     let mut boxes = Bytes { data: moov.get(header..).ok_or(DAMAGED)? };
     while let Some((kind, trak)) = boxes.next_box()? {
-        if &kind == b"trak" {
-            if let Some(sequence) = read_track(trak)? {
-                return Ok(Some(sequence));
-            }
+        if &kind == b"trak" && let Some(sequence) = read_track(trak)? {
+            return Ok(Some(sequence));
         }
     }
     Ok(None)
