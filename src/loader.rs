@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::iter::Peekable;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -270,38 +271,57 @@ pub struct Entry {
     size: u64,
 }
 
-fn digits_end(text: &[char], start: usize) -> usize {
-    let mut end = start;
-    while end < text.len() && text[end].is_ascii_digit() {
-        end += 1;
-    }
-    end
-}
-
 /// refid: 65
 pub fn natural_cmp(left: &str, right: &str) -> Ordering {
-    let a: Vec<char> = left.chars().flat_map(char::to_lowercase).collect();
-    let b: Vec<char> = right.chars().flat_map(char::to_lowercase).collect();
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
-            let (end_a, end_b) = (digits_end(&a, i), digits_end(&b, j));
-            let number_a: Vec<char> = a[i..end_a].iter().copied().skip_while(|c| *c == '0').collect();
-            let number_b: Vec<char> = b[j..end_b].iter().copied().skip_while(|c| *c == '0').collect();
-            let order = number_a.len().cmp(&number_b.len()).then_with(|| number_a.cmp(&number_b));
-            if order != Ordering::Equal {
-                return order;
+    // Most names are ASCII, where a byte is a character and lowercase is to_ascii_lowercase.
+    let order = if left.is_ascii() && right.is_ascii() {
+        fn lower(byte: u8) -> char {
+            char::from(byte.to_ascii_lowercase())
+        }
+        lowercase_cmp(left.bytes().map(lower).peekable(), right.bytes().map(lower).peekable())
+    } else {
+        lowercase_cmp(left.chars().flat_map(char::to_lowercase).peekable(), right.chars().flat_map(char::to_lowercase).peekable())
+    };
+    order.then_with(|| left.cmp(right))
+}
+
+/// Compares two names given as their lowercase characters: digit runs by their number, everything
+/// else character by character, and a name that is a beginning of the other comes first.
+fn lowercase_cmp<I: Iterator<Item = char>>(mut a: Peekable<I>, mut b: Peekable<I>) -> Ordering {
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let order = number_cmp(&mut a, &mut b);
+                if order != Ordering::Equal {
+                    return order;
+                }
             }
-            (i, j) = (end_a, end_b);
-        } else {
-            if a[i] != b[j] {
-                return a[i].cmp(&b[j]);
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(&y);
+                }
+                a.next();
+                b.next();
             }
-            i += 1;
-            j += 1;
+            (rest_a, rest_b) => return rest_a.is_some().cmp(&rest_b.is_some()),
         }
     }
-    (a.len() - i).cmp(&(b.len() - j)).then_with(|| left.cmp(right))
+}
+
+/// Takes the digit runs off the front of `a` and `b` and compares them as numbers: leading zeros
+/// do not count, a longer number is larger, and numbers of one length compare digit by digit.
+fn number_cmp<I: Iterator<Item = char>>(a: &mut Peekable<I>, b: &mut Peekable<I>) -> Ordering {
+    while a.next_if_eq(&'0').is_some() {}
+    while b.next_if_eq(&'0').is_some() {}
+    let mut first_difference = Ordering::Equal;
+    loop {
+        match (a.next_if(char::is_ascii_digit), b.next_if(char::is_ascii_digit)) {
+            (Some(x), Some(y)) => first_difference = first_difference.then(x.cmp(&y)),
+            (Some(_), None) => return Ordering::Greater,
+            (None, Some(_)) => return Ordering::Less,
+            (None, None) => return first_difference,
+        }
+    }
 }
 
 pub fn list_folder(folder: &Path) -> Vec<Entry> {
@@ -351,6 +371,123 @@ mod tests {
         let mut names = vec!["img10.png", "IMG2.png", "img1.png", "a.png", "img02.png", "B.png"];
         names.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(names, ["a.png", "B.png", "img1.png", "IMG2.png", "img02.png", "img10.png"]);
+    }
+
+    fn digits_end(text: &[char], start: usize) -> usize {
+        let mut end = start;
+        while end < text.len() && text[end].is_ascii_digit() {
+            end += 1;
+        }
+        end
+    }
+
+    /// The first form of natural_cmp, with the characters and numbers collected into vectors, to
+    /// check the one without allocations against.
+    fn natural_cmp_plain(left: &str, right: &str) -> Ordering {
+        let a: Vec<char> = left.chars().flat_map(char::to_lowercase).collect();
+        let b: Vec<char> = right.chars().flat_map(char::to_lowercase).collect();
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() && j < b.len() {
+            if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
+                let (end_a, end_b) = (digits_end(&a, i), digits_end(&b, j));
+                let number_a: Vec<char> = a[i..end_a].iter().copied().skip_while(|c| *c == '0').collect();
+                let number_b: Vec<char> = b[j..end_b].iter().copied().skip_while(|c| *c == '0').collect();
+                let order = number_a.len().cmp(&number_b.len()).then_with(|| number_a.cmp(&number_b));
+                if order != Ordering::Equal {
+                    return order;
+                }
+                (i, j) = (end_a, end_b);
+            } else {
+                if a[i] != b[j] {
+                    return a[i].cmp(&b[j]);
+                }
+                i += 1;
+                j += 1;
+            }
+        }
+        (a.len() - i).cmp(&(b.len() - j)).then_with(|| left.cmp(right))
+    }
+
+    #[test]
+    fn natural_order_matches_the_plain_form() {
+        const LETTERS: [char; 16] = ['0', '0', '1', '2', '9', 'a', 'A', 'b', 'Z', ' ', '.', '\u{130}', '\u{df}', '\u{e9}', '\u{c9}', '\u{1e9e}'];
+        let mut random = fastrand::Rng::with_seed(11);
+        let name = |random: &mut fastrand::Rng| -> String { (0..random.usize(..9)).map(|_| LETTERS[random.usize(..LETTERS.len())]).collect() };
+        for _ in 0..200_000 {
+            let (left, right) = (name(&mut random), name(&mut random));
+            assert_eq!(natural_cmp(&left, &right), natural_cmp_plain(&left, &right), "{left:?} against {right:?}");
+        }
+        let names = camera_names(2000);
+        for pair in names.windows(2) {
+            assert_eq!(natural_cmp(&pair[0], &pair[1]), natural_cmp_plain(&pair[0], &pair[1]), "{:?} against {:?}", pair[0], pair[1]);
+        }
+    }
+
+    fn camera_names(count: usize) -> Vec<String> {
+        let mut random = fastrand::Rng::with_seed(7);
+        let mut names: Vec<String> = (0..count)
+            .map(|index| match index % 4 {
+                0 => format!("IMG_2024{:02}{:02}_{:06}.jpg", random.u32(1..13), random.u32(1..29), random.u32(..240000)),
+                1 => format!("DSC{:05}.JPG", random.u32(..100000)),
+                2 => format!("PXL_2025{:04}_{:09}.MP.jpg", random.u32(101..1232), random.u32(..1000000000)),
+                _ => format!("Urlaub {} ({}).jpeg", random.u32(1..2000), random.u32(1..10)),
+            })
+            .collect();
+        random.shuffle(&mut names);
+        names
+    }
+
+    /// Prints how long sorting 20 000 camera file names by name takes, with natural_cmp and with its
+    /// plain form in turn: the medians and minima of 11 runs after 2 runs to warm up, and the mean
+    /// of the paired differences with its standard error. Run it with
+    /// `cargo test --release measure_sort -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures the speed of sorting by name; run in release with --nocapture"]
+    fn measure_sort() {
+        const WARM_UP: usize = 2;
+        const RUNS: usize = 11;
+        let names = camera_names(20_000);
+        let entries = || -> Vec<Entry> {
+            names
+                .iter()
+                .map(|name| Entry {
+                    path: PathBuf::from(name),
+                    name: name.clone(),
+                    extension: name.rsplit('.').next().unwrap_or_default().to_lowercase(),
+                    modified: SystemTime::UNIX_EPOCH,
+                    size: 0,
+                })
+                .collect()
+        };
+        let (mut fast, mut plain) = (Vec::with_capacity(RUNS), Vec::with_capacity(RUNS));
+        for run in 0..WARM_UP + RUNS {
+            let mut list = entries();
+            let started = std::time::Instant::now();
+            sort_entries(std::hint::black_box(&mut list), SortBy::Name);
+            let fast_ms = started.elapsed().as_secs_f64() * 1e3;
+            let mut list_plain = entries();
+            let started = std::time::Instant::now();
+            std::hint::black_box(&mut list_plain).sort_by(|a, b| natural_cmp_plain(&a.name, &b.name));
+            let plain_ms = started.elapsed().as_secs_f64() * 1e3;
+            assert!(list.iter().zip(&list_plain).all(|(a, b)| a.name == b.name));
+            if run >= WARM_UP {
+                fast.push(fast_ms);
+                plain.push(plain_ms);
+            }
+        }
+        let differences: Vec<f64> = plain.iter().zip(&fast).map(|(plain, fast)| plain - fast).collect();
+        let mean = differences.iter().sum::<f64>() / RUNS as f64;
+        let spread = (differences.iter().map(|difference| (difference - mean).powi(2)).sum::<f64>() / (RUNS - 1) as f64).sqrt();
+        fast.sort_by(f64::total_cmp);
+        plain.sort_by(f64::total_cmp);
+        println!(
+            "sort 20000 names: median {:.3} ms (min {:.3}), plain form {:.3} ms (min {:.3}), plain - fast {mean:.3} ± {:.3} ms, {RUNS} pairs",
+            fast[RUNS / 2],
+            fast[0],
+            plain[RUNS / 2],
+            plain[0],
+            spread / (RUNS as f64).sqrt()
+        );
     }
 
     #[test]
