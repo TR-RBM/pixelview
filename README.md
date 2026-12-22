@@ -4,7 +4,7 @@
 ![Last commit](https://img.shields.io/github/last-commit/TR-RBM/pixelview)
 ![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-pixelview is an image and video viewer for Linux. It draws on the CPU and opens JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF and ICO files. With libmpv installed, it also plays MP4, MKV, WebM, MOV, AVI, MPEG, OGV, WMV and FLV videos.
+pixelview is an image and video viewer for Linux. It draws on the CPU and opens JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF, ICO and SVG files. With libmpv installed, it also plays MP4, MKV, WebM, MOV, AVI, MPEG, OGV, WMV and FLV videos.
 
 ![pixelview shows a picture in fullscreen mode, with the settings panel at the top right](assets/screenshot.png)
 

@@ -17,6 +17,7 @@ fastrand = "2.5"
 mp4parse = "0.17"
 dav1d = "0.11.1"
 little_exif = "0.6.23"
+resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "svgz"] }
 
 [build-dependencies]
 image = { version = "0.25.10", default-features = false, features = ["png"] }

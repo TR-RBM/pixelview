@@ -11,6 +11,7 @@ mod playback;
 mod render;
 mod save;
 mod startup;
+mod svg;
 mod save_avif;
 mod save_exif;
 mod save_gif;

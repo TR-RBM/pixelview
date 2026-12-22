@@ -12,11 +12,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::avif;
 use crate::avif_boxes;
+use crate::svg;
 use crate::frame::Frame;
 use crate::orient::Orient;
 
-pub const EXTENSIONS: [&str; 10] =
-    ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "ico"];
+pub const EXTENSIONS: [&str; 12] =
+    ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "avif", "ico", "svg", "svgz"];
+
+const SVG_EXTENSIONS: [&str; 2] = ["svg", "svgz"];
 
 pub const VIDEO_EXTENSIONS: [&str; 12] =
     ["mp4", "m4v", "mkv", "webm", "mov", "avi", "mpg", "mpeg", "ts", "ogv", "wmv", "flv"];
@@ -33,7 +36,7 @@ const FORMATS: [ImageFormat; 8] = [
 ];
 
 pub const NOT_SUPPORTED: &str = "File format is not supported";
-const TOO_LARGE: &str = "Image is too large";
+pub const TOO_LARGE: &str = "Image is too large";
 
 fn extension_in(path: &Path, known: &[&str]) -> bool {
     path.extension()
@@ -128,6 +131,10 @@ fn supported<R: std::io::BufRead + std::io::Seek>(reader: ImageReader<R>) -> Res
 
 /// refid: 61
 pub fn probe(path: &Path) -> Result<Probe, String> {
+    if extension_in(path, &SVG_EXTENSIONS) {
+        let (width, height) = svg::probe(&std::fs::read(path).map_err(text)?, path)?;
+        return Ok(Probe { width, height });
+    }
     let reader = open(path)?;
     let format = reader.format().ok_or(NOT_SUPPORTED)?;
     let (width, height) = if format == ImageFormat::Avif {
@@ -221,6 +228,10 @@ fn read_frames<'a>(
 
 /// refid: 64
 pub fn decode(path: &Path, sink: &mut dyn FnMut(Orient, Frame) -> bool) -> Result<(), String> {
+    if extension_in(path, &SVG_EXTENSIONS) {
+        sink(Orient::NORMAL, compact(svg::decode(&std::fs::read(path).map_err(text)?, path)?));
+        return Ok(());
+    }
     let reader = read_whole(path)?;
     match reader.format() {
         Some(ImageFormat::Gif) => {

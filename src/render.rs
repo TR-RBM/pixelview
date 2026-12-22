@@ -224,7 +224,7 @@ fn pack(red: u32, green: u32, blue: u32) -> u32 {
     (red << 16) | (green << 8) | blue
 }
 
-fn cores() -> usize {
+pub fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
     *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, |count| count.get()))
 }
